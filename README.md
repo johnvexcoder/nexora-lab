@@ -10,7 +10,7 @@ A self-hosted infrastructure operations dashboard for a homelab: live host metri
 
 - [Production installation, pairing, backup, restore, and recovery](PRODUCTION.md)
 - [Development setup and architecture](SETUP.md)
-- [Release acceptance checklist](RELEASE-CHECKLIST.md) · [Release candidate evidence](RELEASE-CANDIDATE.md)
+- [Release acceptance checklist](RELEASE-CHECKLIST.md)
 - [Core–Agent protocol](PROTOCOL.md) · [GPL-3.0-or-later license](LICENSE)
 
 [Nexora Lab](https://github.com/johnvexcoder/nexora-lab) and [Nexora Agent](https://github.com/johnvexcoder/nexora-agent) are independent repositories. Build the reviewed release locally; no prepublished container image is assumed.
