@@ -263,6 +263,12 @@ const AgentReportSchema = z.object({
     product: z.string().optional(),
     machineId: z.string().optional(),
     uptimeSeconds: z.number().nonnegative().optional(),
+    // Read by the report handler (mac_address, vm_id, parent_ip, virt_type).
+    // Without them here zod strips the keys and every report blanks the columns.
+    mac: z.string().max(64).optional(),
+    vmId: z.string().max(64).optional(),
+    parentIp: z.string().max(128).optional(),
+    virtType: z.string().max(64).optional(),
   }).optional(),
   capabilities: z.array(z.string().max(128)).max(100).optional(),
   plugins: z.array(z.object({
@@ -294,6 +300,17 @@ const AgentRegistrationSchema = z.object({
   product: z.string().max(255).optional(),
   machineId: z.string().max(255).optional(),
   capabilities: z.array(z.string().max(128)).max(100).optional(),
+  /**
+   * Explicit capability discovery (agent capability model). Sent by the
+   * Node.js agent on register; accepted so the strict schema doesn't reject
+   * the whole registration. The same detail also rides on every report.
+   */
+  capabilityDetails: z.array(z.object({
+    capability: z.string().max(128),
+    plugin: z.string().max(64),
+    available: z.boolean(),
+    probedAt: z.number().nonnegative(),
+  }).strict()).max(200).optional(),
   plugins: z.array(z.string().max(64)).max(20).optional(),
 }).strict();
 

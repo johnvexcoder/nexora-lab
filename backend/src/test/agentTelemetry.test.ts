@@ -180,6 +180,23 @@ describe('Core↔Agent cross-repository telemetry integration', () => {
     assert.equal(row.capabilities_json, JSON.stringify(['cpu', 'memory', 'filesystem']));
   });
 
+  it('registration accepts capabilityDetails as the Node.js agent sends it', async () => {
+    const probedAt = Date.now();
+    const r = await postAgent('/api/agent/register', {
+      ...registerBody,
+      capabilityDetails: [
+        { capability: 'cpu', plugin: 'linux', available: true, probedAt },
+        { capability: 'containers', plugin: 'docker', available: false, probedAt },
+      ],
+    }, keyHeaders());
+    assert.equal(r.status, 200, `register with capabilityDetails failed: ${JSON.stringify(r.json)}`);
+    const bad = await postAgent('/api/agent/register', {
+      ...registerBody,
+      capabilityDetails: [{ capability: 'cpu', plugin: 'linux', available: 'yes', probedAt }],
+    }, keyHeaders());
+    assert.equal(bad.status, 400, 'malformed capabilityDetails is still rejected');
+  });
+
   it('v0 telemetry report integrates flat metrics into the agents table', async () => {
     const r = await postAgent('/api/agent/report', reportBody, keyHeaders());
     assert.equal(r.status, 200);
@@ -195,6 +212,19 @@ describe('Core↔Agent cross-repository telemetry integration', () => {
     assert.equal(row.status, 'online');
     const plugins = JSON.parse(row.plugins_json);
     assert.equal(plugins[0].plugin, 'linux');
+  });
+
+  it('report keeps the VM and network identity fields from hostInfo', async () => {
+    const r = await postAgent('/api/agent/report', {
+      ...reportBody,
+      hostInfo: { ...reportBody.hostInfo, mac: 'aa:bb:cc:dd:ee:ff', vmId: '105', parentIp: '10.0.0.1', virtType: 'kvm' },
+    }, keyHeaders());
+    assert.equal(r.status, 200);
+    const row = agentRow();
+    assert.equal(row.vm_id, '105');
+    assert.equal(row.parent_ip, '10.0.0.1');
+    assert.equal(row.virt_type, 'kvm');
+    assert.equal(row.mac_address, 'aa:bb:cc:dd:ee:ff');
   });
 
   it('v1 register/report/events unwrap through the envelope adapter', async () => {
