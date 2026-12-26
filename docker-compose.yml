@@ -27,10 +27,20 @@ services:
       - SECRET_ENCRYPTION_KEY=${SECRET_ENCRYPTION_KEY:-}
       - ADMIN_INITIAL_PASSWORD=${ADMIN_INITIAL_PASSWORD:-}
       - COOKIE_SECURE=${COOKIE_SECURE:-false}
+      - AGENT_TLS_ENABLED=${AGENT_TLS_ENABLED:-true}
+      - AGENT_TLS_PORT=4443
+      - AGENT_TLS_PUBLIC_PORT=${AGENT_TLS_PORT:-4443}
+      - AGENT_TLS_PUBLIC_URL=${AGENT_TLS_PUBLIC_URL:-}
     volumes:
       - homelab-data:/data
     expose:
       - "4000"
+    # Agent mTLS listener. Agents on other hosts need it reachable: set
+    # AGENT_TLS_BIND_ADDRESS=0.0.0.0 (or a LAN IP). It accepts only clients
+    # holding a certificate from the agent CA. Do not put a TLS-terminating
+    # proxy in front of it.
+    ports:
+      - "${AGENT_TLS_BIND_ADDRESS:-127.0.0.1}:${AGENT_TLS_PORT:-4443}:4443"
     read_only: true
     tmpfs:
       - /tmp:size=64m,mode=1777

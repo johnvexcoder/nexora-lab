@@ -1,10 +1,15 @@
 import { z } from 'zod';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import crypto from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
+import type { TLSSocket } from 'node:tls';
 import { getDb } from '../db/database';
 import { sha256, randomBytes } from '../security/crypto';
 import { requireAuth, requirePermission } from '../security/middleware';
 import { audit } from '../security/audit';
+import { hit } from '../security/rateLimit';
+import { getAgentCa, issueAgentCertificate, mtlsAdvert, parseAgentPublicKey } from '../security/agentPki';
+import { enroll } from '../services/agentEnrollment';
 import { dispatchNotification } from '../services/notificationBus';
 import type { Notification } from '../types';
 
@@ -83,7 +88,7 @@ export function unwrapEnvelope(
  * Handles agents reporting internal Docker bridge IPs (e.g. 172.17.0.1) by
  * falling back to non-bridge network interfaces or the TCP request remote IP.
  */
-function extractRealAgentIp(reportedIp: string, req: Request, flat: Record<string, unknown>): string {
+function extractRealAgentIp(reportedIp: string, req: IncomingMessage, flat: Record<string, unknown>): string {
   const cleanReported = (reportedIp ?? '').replace(/^::ffff:/, '').trim();
 
   // If reported IP is valid and NOT a docker bridge or loopback IP, use it!
@@ -115,7 +120,7 @@ function extractRealAgentIp(reportedIp: string, req: Request, flat: Record<strin
     return forwarded;
   }
 
-  const socketIp = (req.socket.remoteAddress ?? req.ip ?? '').replace(/^::ffff:/, '').trim();
+  const socketIp = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '').trim();
   if (socketIp && isValidIp(socketIp) && !isDockerBridgeIp(socketIp)) {
     return socketIp;
   }
@@ -123,24 +128,70 @@ function extractRealAgentIp(reportedIp: string, req: Request, flat: Record<strin
   return cleanReported;
 }
 
-/** Middleware: authenticate agent requests via X-Agent-Key header. */
-function requireAgentAuth(req: Request, res: Response, next: NextFunction): void {
-  const key = req.headers['x-agent-key'] as string | undefined;
-  if (!key || !key.startsWith('hl_')) {
-    res.status(401).json({ error: 'invalid_agent_key' });
-    return;
-  }
+export type AgentRow = Record<string, unknown>;
 
-  const hash = sha256(key);
+export type AgentAuth =
+  | { ok: true; agent: AgentRow; method: 'mtls' | 'key'; fingerprint?: string }
+  | { ok: false; status: number; error: string };
+
+/**
+ * Authenticate an agent request or WebSocket upgrade.
+ *
+ * On the agent mTLS listener the TLS layer has already verified the client
+ * certificate against the agent CA; here its SHA-256 fingerprint must match
+ * the agent's current certificate, or the previous one while a renewal is
+ * in flight. Anywhere else the X-Agent-Key header is used, unless the agent
+ * was switched to "require mTLS".
+ */
+export function authenticateAgent(req: IncomingMessage): AgentAuth {
   const db = getDb();
-  const row = db.prepare('SELECT * FROM agents WHERE api_key_hash = ?').get(hash) as Record<string, unknown> | undefined;
-
-  if (!row) {
-    res.status(401).json({ error: 'unknown_agent_key' });
-    return;
+  const sock = req.socket as TLSSocket;
+  if (typeof sock.getPeerCertificate === 'function' && sock.authorized) {
+    const cert = sock.getPeerCertificate();
+    const fp = cert?.fingerprint256;
+    if (!fp) return { ok: false, status: 401, error: 'client_certificate_required' };
+    const row = db
+      .prepare("SELECT * FROM agents WHERE cert_fingerprint = ? OR (cert_fingerprint_prev != '' AND cert_fingerprint_prev = ?)")
+      .get(fp, fp) as AgentRow | undefined;
+    if (!row || cert.subject?.CN !== row.id) return { ok: false, status: 401, error: 'unknown_agent_certificate' };
+    if (row.cert_fingerprint === fp && row.cert_fingerprint_prev) {
+      // The agent now uses its renewed certificate: retire the previous one.
+      db.prepare("UPDATE agents SET cert_fingerprint_prev = '' WHERE id = ?").run(row.id);
+      row.cert_fingerprint_prev = '';
+    }
+    return { ok: true, agent: row, method: 'mtls', fingerprint: fp };
   }
 
-  (req as any).agent = row;
+  const key = req.headers['x-agent-key'];
+  if (typeof key !== 'string' || !key.startsWith('hl_')) return { ok: false, status: 401, error: 'invalid_agent_key' };
+  const row = db.prepare('SELECT * FROM agents WHERE api_key_hash = ?').get(sha256(key)) as AgentRow | undefined;
+  if (!row) return { ok: false, status: 401, error: 'unknown_agent_key' };
+  if (Number(row.require_mtls) === 1) return { ok: false, status: 403, error: 'mtls_required' };
+  return { ok: true, agent: row, method: 'key' };
+}
+
+/** True while the credential an open stream authenticated with is still valid. */
+export function credentialStillValid(agentId: string, method: 'mtls' | 'key', fingerprint: string | undefined, keyHash: string): AgentRow | null {
+  const row = getDb().prepare('SELECT * FROM agents WHERE id = ?').get(agentId) as AgentRow | undefined;
+  if (!row) return null;
+  if (method === 'mtls') return fingerprint && (row.cert_fingerprint === fingerprint || row.cert_fingerprint_prev === fingerprint) ? row : null;
+  return row.api_key_hash === keyHash && Number(row.require_mtls) !== 1 ? row : null;
+}
+
+interface AgentRequest extends Request {
+  agent?: AgentRow;
+  agentAuth?: Extract<AgentAuth, { ok: true }>;
+}
+
+/** Middleware: authenticate agent requests by client certificate or X-Agent-Key. */
+function requireAgentAuth(req: Request, res: Response, next: NextFunction): void {
+  const auth = authenticateAgent(req);
+  if (!auth.ok) {
+    res.status(auth.status).json({ error: auth.error });
+    return;
+  }
+  (req as AgentRequest).agent = auth.agent;
+  (req as AgentRequest).agentAuth = auth;
   next();
 }
 
@@ -330,201 +381,281 @@ const AgentEventsSchema = z.object({
   }).strict()).max(100),
 }).strict();
 
-export function createAgentRouter(): Router {
+export interface IngestResult {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+export interface IngestVia {
+  auth: 'mtls' | 'key';
+  transport: 'http' | 'stream';
+}
+
+/**
+ * Apply one report payload (the unwrapped v0 body) to the agents table.
+ * Shared by POST /agent/report and the stream channel.
+ */
+export function ingestReport(agent: AgentRow, payload: unknown, req: IncomingMessage, via: IngestVia): IngestResult {
+  const parsed = AgentReportSchema.safeParse(payload);
+  if (!parsed.success) return { status: 400, body: { error: 'invalid_payload', details: parsed.error.issues } };
+  const body = parsed.data;
+  const now = Date.now();
+  const db = getDb();
+
+  // v2 format: body has hostInfo, capabilities, plugins[], events[]
+  // v1 format: body has flat metrics directly
+  const hostInfo = body.hostInfo as Record<string, unknown> | undefined;
+  const capabilities = body.capabilities as string[] | undefined;
+  const plugins = body.plugins as Array<{ plugin: string; collectedAt: number; data: Record<string, unknown> }> | undefined;
+
+  // Extract flat metrics for the agents table columns
+  const flat = extractFlatMetrics(body);
+
+  // Build the full plugin payload for plugins_json (Merge deltas)
+  let mergedPlugins: Array<{ plugin: string; collectedAt: number; data: Record<string, unknown> }> = [];
+  if (agent.plugins_json) {
+    try {
+      mergedPlugins = JSON.parse(String(agent.plugins_json));
+    } catch {}
+  }
+  if (plugins) {
+    for (const p of plugins) {
+      const idx = mergedPlugins.findIndex(mp => mp.plugin === p.plugin);
+      if (idx !== -1) mergedPlugins[idx] = p;
+      else mergedPlugins.push(p);
+    }
+  }
+  const pluginsJson = mergedPlugins.length > 0 ? JSON.stringify(mergedPlugins) : null;
+  const capabilitiesJson = capabilities ? JSON.stringify(capabilities) : null;
+
+  // Use hostInfo values if present (v2), otherwise fall back to flat body (v1)
+  const reportedIp = hostInfo?.ip as string ?? String(body.ip ?? agent.ip ?? '');
+  const ip = extractRealAgentIp(reportedIp, req, flat);
+  const os = hostInfo?.os as string ?? String(body.os ?? agent.os ?? '');
+  const hostType = hostInfo?.hostType as string ?? String(body.hostType ?? agent.host_type ?? 'unknown');
+  const cpuCores = Number(flat.cpuCores ?? (hostInfo?.arch ? 0 : body.cpuCores)) || Number(agent.cpu_cores) || 0;
+  const ramTotalGb = Number(flat.ramTotalGb ?? 0) || Number(agent.ram_total_gb) || 0;
+  const cpuUsage = flat.cpuUsage !== undefined ? Number(flat.cpuUsage) : Number(agent.cpu_usage ?? 0);
+  const ramUsedGb = flat.ramUsedGb !== undefined ? Number(flat.ramUsedGb) : Number(agent.ram_used_gb ?? 0);
+  const diskUsedGb = flat.diskUsedGb !== undefined ? Number(flat.diskUsedGb) : Number(agent.disk_used_gb ?? 0);
+  const diskTotalGb = flat.diskTotalGb !== undefined ? Number(flat.diskTotalGb) : Number(agent.disk_total_gb ?? 0);
+  const netDownMbps = flat.netDownMbps !== undefined ? Number(flat.netDownMbps) : Number(agent.net_down_mbps ?? 0);
+  const netUpMbps = flat.netUpMbps !== undefined ? Number(flat.netUpMbps) : Number(agent.net_up_mbps ?? 0);
+  const uptimeSeconds = flat.uptimeSeconds !== undefined ? Number(flat.uptimeSeconds) : (hostInfo?.uptimeSeconds !== undefined ? Number(hostInfo.uptimeSeconds) : Number(agent.uptime_seconds ?? 0));
+  const tempC = flat.tempC !== undefined ? (flat.tempC !== null ? Number(flat.tempC) : null) : (agent.temp_c != null ? Number(agent.temp_c) : null);
+  const load1 = flat.load1 !== undefined ? Number(flat.load1) : Number(agent.load_1 ?? 0);
+
+  const containerCount = flat.containerCount !== undefined ? Number(flat.containerCount) : Number(agent.container_count ?? 0);
+  const runningCount = flat.runningCount !== undefined ? Number(flat.runningCount) : Number(agent.running_count ?? 0);
+  const unhealthyCount = flat.unhealthyCount !== undefined ? Number(flat.unhealthyCount) : Number(agent.unhealthy_count ?? 0);
+  const processCount = flat.processCount !== undefined ? Number(flat.processCount) : Number(agent.process_count ?? 0);
+  const containersJson = flat.containersJson !== undefined ? String(flat.containersJson) : String(agent.containers_json ?? '[]');
+  const tagsJson = flat.tagsJson !== undefined ? String(flat.tagsJson) : String(agent.tags_json ?? '{}');
+
+  db.prepare(`
+    UPDATE agents SET
+      os = ?, cpu_cores = ?, ram_total_gb = ?, host_type = ?,
+      ip = ?, cpu_usage = ?, ram_used_gb = ?, disk_used_gb = ?, disk_total_gb = ?,
+      net_down_mbps = ?, net_up_mbps = ?, uptime_seconds = ?,
+      temp_c = ?, load_1 = ?, containers_json = ?,
+      plugins_json = CASE WHEN ? IS NOT NULL THEN ? ELSE plugins_json END,
+      capabilities_json = CASE WHEN ? IS NOT NULL THEN ? ELSE capabilities_json END,
+      tags_json = CASE WHEN ? IS NOT NULL THEN ? ELSE tags_json END,
+      vm_id = ?, parent_ip = ?, virt_type = ?,
+      machine_id = CASE WHEN ? != '' THEN ? ELSE machine_id END,
+      mac_address = CASE WHEN ? != '' THEN ? ELSE mac_address END,
+      host_type_detected = CASE WHEN ? != '' THEN ? ELSE host_type_detected END,
+      hypervisor = CASE WHEN ? != '' THEN ? ELSE hypervisor END,
+      container_count = ?, running_count = ?, unhealthy_count = ?,
+      process_count = ?,
+      last_auth = ?, last_transport = ?,
+      status = 'online', last_report_at = ?, updated_at = ?
+    WHERE id = ?
+  `).run(
+    os,
+    cpuCores,
+    ramTotalGb,
+    hostType,
+    ip,
+    cpuUsage,
+    ramUsedGb,
+    diskUsedGb,
+    diskTotalGb,
+    netDownMbps,
+    netUpMbps,
+    uptimeSeconds,
+    tempC,
+    load1,
+    containersJson,
+    pluginsJson, pluginsJson,
+    capabilitiesJson, capabilitiesJson,
+    tagsJson, tagsJson,
+    String(hostInfo?.vmId ?? ''),
+    String(hostInfo?.parentIp ?? ''),
+    String(hostInfo?.virtType ?? ''),
+    String(hostInfo?.machineId ?? ''),
+    String(hostInfo?.machineId ?? ''),
+    String(hostInfo?.mac ?? ''),
+    String(hostInfo?.mac ?? ''),
+    String(hostInfo?.hostType ?? ''),
+    String(hostInfo?.hostType ?? ''),
+    String(hostInfo?.hypervisor ?? ''),
+    String(hostInfo?.hypervisor ?? ''),
+    containerCount,
+    runningCount,
+    unhealthyCount,
+    processCount,
+    via.auth,
+    via.transport,
+    now,
+    now,
+    agent.id,
+  );
+
+  // ── Container state change detection ──
+  // Compare previous containers_json with new data to detect stopped/started containers
+  const prevContainersJson = String(agent.containers_json ?? '[]');
+  const newContainersJson = String(flat.containersJson ?? '[]');
+  if (prevContainersJson !== '[]' && newContainersJson !== '[]' && prevContainersJson !== newContainersJson) {
+    try {
+      const prevContainers = JSON.parse(prevContainersJson) as Array<{ name: string; running: boolean; image: string }>;
+      const newContainers = JSON.parse(newContainersJson) as Array<{ name: string; running: boolean; image: string }>;
+      const prevMap = new Map(prevContainers.map((c) => [c.name, c]));
+      const newMap = new Map(newContainers.map((c) => [c.name, c]));
+
+      // Detect stopped containers (was running, now stopped)
+      for (const [name, prev] of prevMap) {
+        const cur = newMap.get(name);
+        if (cur && prev.running && !cur.running) {
+          const n: Notification = {
+            id: `ntf-agent-stopped-${name}-${crypto.randomUUID()}`,
+            title: 'Container Stopped',
+            message: `Container "${name}" on agent ${agent.host_name} has stopped.\nImage: ${cur.image}`,
+            severity: 'critical',
+            timestamp: now,
+            read: false,
+            serverId: `agent-${agent.host_id}`,
+          };
+          dispatchNotification(n);
+        }
+      }
+
+      // Detect started containers (was stopped, now running)
+      for (const [name, prev] of prevMap) {
+        const cur = newMap.get(name);
+        if (cur && !prev.running && cur.running) {
+          const n: Notification = {
+            id: `ntf-agent-started-${name}-${crypto.randomUUID()}`,
+            title: 'Container Started',
+            message: `Container "${name}" on agent ${agent.host_name} is back online.\nImage: ${cur.image}`,
+            severity: 'success',
+            timestamp: now,
+            read: false,
+            serverId: `agent-${agent.host_id}`,
+          };
+          dispatchNotification(n);
+        }
+      }
+
+      // Detect new containers (not in previous, running now)
+      for (const [name, cur] of newMap) {
+        if (!prevMap.has(name) && cur.running) {
+          const n: Notification = {
+            id: `ntf-agent-added-${name}-${crypto.randomUUID()}`,
+            title: 'Container Added',
+            message: `New container "${name}" detected on agent ${agent.host_name}.\nImage: ${cur.image}`,
+            severity: 'info',
+            timestamp: now,
+            read: false,
+            serverId: `agent-${agent.host_id}`,
+          };
+          dispatchNotification(n);
+        }
+      }
+    } catch {
+      // JSON parse error — ignore, don't crash the report handler
+    }
+  }
+
+  return { status: 200, body: agent.rotate_requested_at ? { ok: true, rotateCertificate: true } : { ok: true } };
+}
+
+/** Store one events batch (the unwrapped v0 body). Shared by HTTP and the stream. */
+export function ingestEvents(agent: AgentRow, payload: unknown): IngestResult {
+  const parsed = AgentEventsSchema.safeParse(payload);
+  if (!parsed.success) return { status: 400, body: { error: 'invalid_payload', details: parsed.error.issues } };
+  const body = parsed.data;
+  if (body.hostId !== String(agent.host_id)) return { status: 403, body: { error: 'agent_identity_mismatch' } };
+  const now = Date.now();
+  const db = getDb();
+  const insert = db.prepare(`
+    INSERT OR IGNORE INTO agent_events (id, agent_id, timestamp, severity, plugin, resource, message, previous_state, current_state)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  db.transaction(() => {
+    for (const evt of body.events ?? []) {
+      insert.run(
+        `${String(agent.id)}:${evt.id}`,
+        agent.id,
+        evt.timestamp ?? now,
+        evt.severity ?? 'info',
+        evt.plugin ?? 'unknown',
+        evt.resource ?? '',
+        evt.message ?? '',
+        evt.previousState ?? '',
+        evt.currentState ?? '',
+      );
+    }
+  })();
+  return { status: 200, body: { ok: true, accepted: body.events.length } };
+}
+
+const EnrollSchema = z.object({
+  tokenId: z.string().regex(/^[0-9a-f]{16}$/),
+  timestamp: z.number().int().positive(),
+  nonce: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/),
+  hostId: z.string().min(1).max(128),
+  hostName: z.string().min(1).max(255),
+  publicKey: z.string().min(16).max(1024),
+  signature: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  agentVersion: z.string().max(64).optional(),
+  os: z.string().max(255).optional(),
+  hostType: z.string().max(64).optional(),
+});
+
+const RenewSchema = z.object({ publicKey: z.string().min(16).max(1024) }).strict();
+
+/**
+ * Agent-facing endpoints. Served on the main port (API key, or behind a
+ * reverse proxy) and on the mTLS listener (client certificate).
+ */
+export function createAgentIngestRouter(): Router {
   const router = Router();
+
+  // ── Who am I: lets `nexora-agent diagnose` confirm the Core accepts its
+  // credential (TLS alone only proves the certificate chains to the CA). ──
+  router.get('/whoami', requireAgentAuth, (req: Request, res: Response) => {
+    const auth = (req as AgentRequest).agentAuth!;
+    res.json({
+      agentId: auth.agent.id,
+      hostId: auth.agent.host_id,
+      auth: auth.method,
+      requireMtls: Number(auth.agent.require_mtls) === 1,
+      certExpiresAt: auth.agent.cert_expires_at ?? null,
+    });
+  });
 
   // ── Agent self-report (called by agents every few seconds) ──
   router.post('/report', requireAgentAuth, (req: Request, res: Response) => {
     try {
-      const agent = (req as any).agent as Record<string, unknown>;
-      
+      const auth = (req as AgentRequest).agentAuth!;
       const unwrapped = unwrapEnvelope(req, req.body);
       if (!unwrapped) {
         res.status(400).json({ error: 'invalid_envelope' });
         return;
       }
-      const parsed = AgentReportSchema.safeParse(unwrapped.payload);
-      if (!parsed.success) {
-        res.status(400).json({ error: 'invalid_payload', details: parsed.error.issues });
-        return;
-      }
-      const body = parsed.data;
-      const now = Date.now();
-      const db = getDb();
-
-      // v2 format: body has hostInfo, capabilities, plugins[], events[]
-      // v1 format: body has flat metrics directly
-      const hostInfo = body.hostInfo as Record<string, unknown> | undefined;
-      const capabilities = body.capabilities as string[] | undefined;
-      const plugins = body.plugins as Array<{ plugin: string; collectedAt: number; data: Record<string, unknown> }> | undefined;
-
-      // Extract flat metrics for the agents table columns
-      const flat = extractFlatMetrics(body);
-
-      // Build the full plugin payload for plugins_json (Merge deltas)
-      let mergedPlugins: Array<{ plugin: string; collectedAt: number; data: Record<string, unknown> }> = [];
-      if (agent.plugins_json) {
-        try {
-          mergedPlugins = JSON.parse(String(agent.plugins_json));
-        } catch {}
-      }
-      if (plugins) {
-        for (const p of plugins) {
-          const idx = mergedPlugins.findIndex(mp => mp.plugin === p.plugin);
-          if (idx !== -1) mergedPlugins[idx] = p;
-          else mergedPlugins.push(p);
-        }
-      }
-      const pluginsJson = mergedPlugins.length > 0 ? JSON.stringify(mergedPlugins) : null;
-      const capabilitiesJson = capabilities ? JSON.stringify(capabilities) : null;
-
-      // Use hostInfo values if present (v2), otherwise fall back to flat body (v1)
-      const reportedIp = hostInfo?.ip as string ?? String(body.ip ?? agent.ip ?? '');
-      const ip = extractRealAgentIp(reportedIp, req, flat);
-      const os = hostInfo?.os as string ?? String(body.os ?? agent.os ?? '');
-      const hostType = hostInfo?.hostType as string ?? String(body.hostType ?? agent.host_type ?? 'unknown');
-      const cpuCores = Number(flat.cpuCores ?? (hostInfo?.arch ? 0 : body.cpuCores)) || Number(agent.cpu_cores) || 0;
-      const ramTotalGb = Number(flat.ramTotalGb ?? 0) || Number(agent.ram_total_gb) || 0;
-      const cpuUsage = flat.cpuUsage !== undefined ? Number(flat.cpuUsage) : Number(agent.cpu_usage ?? 0);
-      const ramUsedGb = flat.ramUsedGb !== undefined ? Number(flat.ramUsedGb) : Number(agent.ram_used_gb ?? 0);
-      const diskUsedGb = flat.diskUsedGb !== undefined ? Number(flat.diskUsedGb) : Number(agent.disk_used_gb ?? 0);
-      const diskTotalGb = flat.diskTotalGb !== undefined ? Number(flat.diskTotalGb) : Number(agent.disk_total_gb ?? 0);
-      const netDownMbps = flat.netDownMbps !== undefined ? Number(flat.netDownMbps) : Number(agent.net_down_mbps ?? 0);
-      const netUpMbps = flat.netUpMbps !== undefined ? Number(flat.netUpMbps) : Number(agent.net_up_mbps ?? 0);
-      const uptimeSeconds = flat.uptimeSeconds !== undefined ? Number(flat.uptimeSeconds) : (hostInfo?.uptimeSeconds !== undefined ? Number(hostInfo.uptimeSeconds) : Number(agent.uptime_seconds ?? 0));
-      const tempC = flat.tempC !== undefined ? (flat.tempC !== null ? Number(flat.tempC) : null) : (agent.temp_c != null ? Number(agent.temp_c) : null);
-      const load1 = flat.load1 !== undefined ? Number(flat.load1) : Number(agent.load_1 ?? 0);
-
-      const containerCount = flat.containerCount !== undefined ? Number(flat.containerCount) : Number(agent.container_count ?? 0);
-      const runningCount = flat.runningCount !== undefined ? Number(flat.runningCount) : Number(agent.running_count ?? 0);
-      const unhealthyCount = flat.unhealthyCount !== undefined ? Number(flat.unhealthyCount) : Number(agent.unhealthy_count ?? 0);
-      const processCount = flat.processCount !== undefined ? Number(flat.processCount) : Number(agent.process_count ?? 0);
-      const containersJson = flat.containersJson !== undefined ? String(flat.containersJson) : String(agent.containers_json ?? '[]');
-      const tagsJson = flat.tagsJson !== undefined ? String(flat.tagsJson) : String(agent.tags_json ?? '{}');
-
-      db.prepare(`
-        UPDATE agents SET
-          os = ?, cpu_cores = ?, ram_total_gb = ?, host_type = ?,
-          ip = ?, cpu_usage = ?, ram_used_gb = ?, disk_used_gb = ?, disk_total_gb = ?,
-          net_down_mbps = ?, net_up_mbps = ?, uptime_seconds = ?,
-          temp_c = ?, load_1 = ?, containers_json = ?,
-          plugins_json = CASE WHEN ? IS NOT NULL THEN ? ELSE plugins_json END,
-          capabilities_json = CASE WHEN ? IS NOT NULL THEN ? ELSE capabilities_json END,
-          tags_json = CASE WHEN ? IS NOT NULL THEN ? ELSE tags_json END,
-          vm_id = ?, parent_ip = ?, virt_type = ?,
-          machine_id = CASE WHEN ? != '' THEN ? ELSE machine_id END,
-          mac_address = CASE WHEN ? != '' THEN ? ELSE mac_address END,
-          host_type_detected = CASE WHEN ? != '' THEN ? ELSE host_type_detected END,
-          hypervisor = CASE WHEN ? != '' THEN ? ELSE hypervisor END,
-          container_count = ?, running_count = ?, unhealthy_count = ?,
-          process_count = ?,
-          status = 'online', last_report_at = ?, updated_at = ?
-        WHERE id = ?
-      `).run(
-        os,
-        cpuCores,
-        ramTotalGb,
-        hostType,
-        ip,
-        cpuUsage,
-        ramUsedGb,
-        diskUsedGb,
-        diskTotalGb,
-        netDownMbps,
-        netUpMbps,
-        uptimeSeconds,
-        tempC,
-        load1,
-        containersJson,
-        pluginsJson, pluginsJson,
-        capabilitiesJson, capabilitiesJson,
-        tagsJson, tagsJson,
-        String(hostInfo?.vmId ?? ''),
-        String(hostInfo?.parentIp ?? ''),
-        String(hostInfo?.virtType ?? ''),
-        String(hostInfo?.machineId ?? ''),
-        String(hostInfo?.machineId ?? ''),
-        String(hostInfo?.mac ?? ''),
-        String(hostInfo?.mac ?? ''),
-        String(hostInfo?.hostType ?? ''),
-        String(hostInfo?.hostType ?? ''),
-        String(hostInfo?.hypervisor ?? ''),
-        String(hostInfo?.hypervisor ?? ''),
-        containerCount,
-        runningCount,
-        unhealthyCount,
-        processCount,
-        now,
-        now,
-        agent.id,
-      );
-
-      // ── Container state change detection ──
-      // Compare previous containers_json with new data to detect stopped/started containers
-      const prevContainersJson = String(agent.containers_json ?? '[]');
-      const newContainersJson = String(flat.containersJson ?? '[]');
-      if (prevContainersJson !== '[]' && newContainersJson !== '[]' && prevContainersJson !== newContainersJson) {
-        try {
-          const prevContainers = JSON.parse(prevContainersJson) as Array<{ name: string; running: boolean; image: string }>;
-          const newContainers = JSON.parse(newContainersJson) as Array<{ name: string; running: boolean; image: string }>;
-          const prevMap = new Map(prevContainers.map((c) => [c.name, c]));
-          const newMap = new Map(newContainers.map((c) => [c.name, c]));
-
-          // Detect stopped containers (was running, now stopped)
-          for (const [name, prev] of prevMap) {
-            const cur = newMap.get(name);
-            if (cur && prev.running && !cur.running) {
-              const n: Notification = {
-                id: `ntf-agent-stopped-${name}-${crypto.randomUUID()}`,
-                title: 'Container Stopped',
-                message: `Container "${name}" on agent ${agent.host_name} has stopped.\nImage: ${cur.image}`,
-                severity: 'critical',
-                timestamp: now,
-                read: false,
-                serverId: `agent-${agent.host_id}`,
-              };
-              dispatchNotification(n);
-            }
-          }
-
-          // Detect started containers (was stopped, now running)
-          for (const [name, prev] of prevMap) {
-            const cur = newMap.get(name);
-            if (cur && !prev.running && cur.running) {
-              const n: Notification = {
-                id: `ntf-agent-started-${name}-${crypto.randomUUID()}`,
-                title: 'Container Started',
-                message: `Container "${name}" on agent ${agent.host_name} is back online.\nImage: ${cur.image}`,
-                severity: 'success',
-                timestamp: now,
-                read: false,
-                serverId: `agent-${agent.host_id}`,
-              };
-              dispatchNotification(n);
-            }
-          }
-
-          // Detect new containers (not in previous, running now)
-          for (const [name, cur] of newMap) {
-            if (!prevMap.has(name) && cur.running) {
-              const n: Notification = {
-                id: `ntf-agent-added-${name}-${crypto.randomUUID()}`,
-                title: 'Container Added',
-                message: `New container "${name}" detected on agent ${agent.host_name}.\nImage: ${cur.image}`,
-                severity: 'info',
-                timestamp: now,
-                read: false,
-                serverId: `agent-${agent.host_id}`,
-              };
-              dispatchNotification(n);
-            }
-          }
-        } catch {
-          // JSON parse error — ignore, don't crash the report handler
-        }
-      }
-
-      res.json({ ok: true });
+      const result = ingestReport(auth.agent, unwrapped.payload, req, { auth: auth.method, transport: 'http' });
+      res.status(result.status).json(result.body);
     } catch (err) {
       console.error('[agent/report] Handler error:', err);
       if (!res.headersSent) {
@@ -535,7 +666,8 @@ export function createAgentRouter(): Router {
 
   // ── Agent registration (called once on first boot) ──
   router.post('/register', requireAgentAuth, (req: Request, res: Response) => {
-    const agent = (req as any).agent as Record<string, unknown>;
+    const auth = (req as AgentRequest).agentAuth!;
+    const agent = auth.agent;
     const unwrapped = unwrapEnvelope(req, req.body);
     if (!unwrapped) {
       res.status(400).json({ error: 'invalid_envelope' });
@@ -559,10 +691,10 @@ export function createAgentRouter(): Router {
     db.prepare(`
       UPDATE agents SET
         host_name = ?, ip = ?, os = ?, host_type = ?,
-        capabilities_json = ?, agent_version = ?,
+        capabilities_json = COALESCE(?, capabilities_json), agent_version = ?,
         vm_id = ?, parent_ip = ?, virt_type = ?,
         machine_id = ?, mac_address = ?, host_type_detected = ?, hypervisor = ?,
-        updated_at = ?
+        last_auth = ?, updated_at = ?
       WHERE id = ?
     `).run(
       String(body.hostName ?? hostInfo?.hostName ?? agent.host_name),
@@ -578,6 +710,7 @@ export function createAgentRouter(): Router {
       String(hostInfo?.mac ?? ''),
       String(hostInfo?.hostType ?? ''),
       String(hostInfo?.hypervisor ?? ''),
+      auth.method,
       now,
       agent.id,
     );
@@ -596,50 +729,107 @@ export function createAgentRouter(): Router {
 
   // ── Agent events (batched event reports) ──
   router.post('/events', requireAgentAuth, (req: Request, res: Response) => {
-    const agent = (req as any).agent as Record<string, unknown>;
+    const agent = (req as AgentRequest).agent!;
     const unwrapped = unwrapEnvelope(req, req.body);
     if (!unwrapped) {
       res.status(400).json({ error: 'invalid_envelope' });
       return;
     }
-    const parsed = AgentEventsSchema.safeParse(unwrapped.payload);
+    const result = ingestEvents(agent, unwrapped.payload);
+    res.status(result.status).json(result.body);
+  });
+
+  // ── Certificate issue/renewal ──
+  // An enrolled agent renews before expiry or when an admin asks for a
+  // rotation; a key-only agent can call it once to move to mTLS.
+  router.post('/cert/renew', requireAgentAuth, (req: Request, res: Response) => {
+    const auth = (req as AgentRequest).agentAuth!;
+    const parsed = RenewSchema.safeParse(req.body);
+    const publicKey = parsed.success ? parseAgentPublicKey(parsed.data.publicKey) : null;
+    if (!publicKey) {
+      res.status(400).json({ error: 'invalid_public_key' });
+      return;
+    }
+    const agent = auth.agent;
+    const now = Date.now();
+    // The API key alone may obtain a first certificate, replace an expired
+    // one, or answer a rotation an admin asked for. Otherwise a valid
+    // certificate renews only over mTLS, so a leaked key can't mint one.
+    const holdsValidCert = Boolean(agent.cert_fingerprint) && Number(agent.cert_expires_at ?? 0) > now;
+    if (auth.method === 'key' && holdsValidCert && !agent.rotate_requested_at) {
+      res.status(403).json({ error: 'mtls_required_for_renewal' });
+      return;
+    }
+    const cert = issueAgentCertificate(String(agent.id), publicKey);
+    // Keep the certificate the agent actually holds valid until it uses the
+    // new one, so a lost response can't lock it out.
+    const previous = auth.method === 'mtls' ? auth.fingerprint! : String(agent.cert_fingerprint ?? '');
+    // A renewal over mTLS inherits the lineage; one over the key starts a 'key' lineage.
+    const origin = auth.method === 'mtls' && agent.cert_origin === 'enroll' ? 'enroll' : 'key';
+    getDb()
+      .prepare(
+        `UPDATE agents SET cert_fingerprint = ?, cert_fingerprint_prev = ?, cert_expires_at = ?, cert_origin = ?,
+           rotate_requested_at = NULL, updated_at = ? WHERE id = ?`,
+      )
+      .run(cert.fingerprint, previous, cert.expiresAt, origin, now, agent.id);
+    audit({
+      ts: now,
+      username: `agent:${agent.host_id}`,
+      action: agent.cert_fingerprint ? 'agent.certificate_renewed' : 'agent.certificate_issued',
+      target: String(agent.host_id),
+      result: 'success',
+      details: JSON.stringify({ auth: auth.method, origin, expiresAt: cert.expiresAt }),
+    });
+    const ca = getAgentCa();
+    res.json({
+      ok: true,
+      agentId: agent.id,
+      certificate: cert.certPem,
+      certExpiresAt: cert.expiresAt,
+      caCertificate: ca.certPem,
+      caFingerprint: ca.fingerprint,
+      ...mtlsAdvert(),
+    });
+  });
+
+  return router;
+}
+
+export function createAgentRouter(): Router {
+  const router = Router();
+
+  // ── Token enrollment (unauthenticated: the token signature is the credential) ──
+  router.post('/enroll', (req: Request, res: Response) => {
+    const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
+    const limit = hit(`agent-enroll:${ip}`, 10);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSeconds));
+      res.status(429).json({ error: 'too_many_requests' });
+      return;
+    }
+    const parsed = EnrollSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'invalid_payload', details: parsed.error.issues });
       return;
     }
-    const body = parsed.data;
-    if (body.hostId !== String(agent.host_id)) {
-      res.status(403).json({ error: 'agent_identity_mismatch' });
+    const outcome = enroll(parsed.data);
+    const userAgent = req.headers['user-agent'];
+    if (!outcome.ok) {
+      audit({
+        ts: Date.now(), username: 'agent:enroll', ip, userAgent, action: 'agent.enroll_failed',
+        target: parsed.data.hostId, result: 'failure', details: JSON.stringify({ error: outcome.error, tokenId: outcome.tokenId }),
+      });
+      res.status(outcome.status).json({ error: outcome.error });
       return;
     }
-    const now = Date.now();
-    const db = getDb();
-
-    // Store events in the agent_events table
-    const insert = db.prepare(`
-      INSERT OR IGNORE INTO agent_events (id, agent_id, timestamp, severity, plugin, resource, message, previous_state, current_state)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    const tx = db.transaction(() => {
-      for (const evt of body.events ?? []) {
-        insert.run(
-          `${String(agent.id)}:${evt.id}`,
-          agent.id,
-          evt.timestamp ?? now,
-          evt.severity ?? 'info',
-          evt.plugin ?? 'unknown',
-          evt.resource ?? '',
-          evt.message ?? '',
-          evt.previousState ?? '',
-          evt.currentState ?? '',
-        );
-      }
+    audit({
+      ts: Date.now(), username: 'agent:enroll', ip, userAgent, action: 'agent.enrolled',
+      target: parsed.data.hostId, result: 'success', details: JSON.stringify({ tokenId: outcome.tokenId, hostName: parsed.data.hostName }),
     });
-    tx();
-
-    res.json({ ok: true, accepted: body.events.length });
+    res.json({ ok: true, ...outcome.body });
   });
+
+  router.use(createAgentIngestRouter());
 
   // ── Admin: list all agents ──
   router.get('/', requireAuth, requirePermission('settings.view'), (_req: Request, res: Response) => {

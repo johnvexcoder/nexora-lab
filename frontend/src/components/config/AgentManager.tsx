@@ -12,12 +12,21 @@ import {
   BookOpen,
   ExternalLink,
   X,
+  ShieldCheck,
+  ShieldAlert,
+  KeyRound,
+  Radio,
+  Lock,
 } from 'lucide-react';
-import { api } from '@/api/client';
+import { api, ApiError } from '@/api/client';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { StatusDot } from '@/components/ui/Status';
+import { ConfirmModal } from '@/components/ui/Modal';
+import { Tooltip } from '@/components/ui/primitives';
+import { useAuthStore } from '@/store/auth';
 import { cn } from '@/lib/utils';
+import { AgentEnrollment, type AgentPki } from './AgentEnrollment';
 
 interface Agent {
   id: string;
@@ -42,6 +51,72 @@ interface Agent {
   status: string;
   last_report_at: number | null;
   created_at: number;
+  cert_fingerprint: string | null;
+  cert_expires_at: number | null;
+  enrolled_at: number | null;
+  require_mtls: number;
+  rotate_requested_at: number | null;
+  last_auth: 'mtls' | 'key' | null;
+  last_transport: 'stream' | 'http' | null;
+  stream?: { connected: boolean; auth: 'mtls' | 'key' | null; since: number | null };
+}
+
+type PendingAction =
+  | { kind: 'rotate-cert'; agent: Agent }
+  | { kind: 'require-mtls'; agent: Agent; required: boolean }
+  | { kind: 'rotate-key'; agent: Agent }
+  | { kind: 'delete'; agent: Agent };
+
+const DAY = 86_400_000;
+
+function daysUntil(ts: number | null): number | null {
+  return ts ? Math.floor((ts - Date.now()) / DAY) : null;
+}
+
+function SecurityBadges({ agent }: { agent: Agent }) {
+  const auth = agent.stream?.connected ? agent.stream.auth : agent.last_auth;
+  const certDays = daysUntil(agent.cert_expires_at);
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+      {auth === 'mtls' ? (
+        <Tooltip content="Authenticated with its client certificate">
+          <span><Badge tone="success" size="sm"><ShieldCheck className="h-3 w-3" /> mTLS</Badge></span>
+        </Tooltip>
+      ) : auth === 'key' ? (
+        <Tooltip content={agent.cert_fingerprint ? 'Has a certificate but is using its API key: the mTLS listener may be unreachable from this host' : 'Authenticates with its API key only'}>
+          <span><Badge tone={agent.cert_fingerprint ? 'warn' : 'neutral'} size="sm"><KeyRound className="h-3 w-3" /> API key</Badge></span>
+        </Tooltip>
+      ) : null}
+      {agent.stream?.connected ? (
+        <Tooltip content={`Persistent connection open${agent.stream.since ? ` since ${new Date(agent.stream.since).toLocaleString()}` : ''}`}>
+          <span><Badge tone="accent" size="sm"><Radio className="h-3 w-3" /> Live</Badge></span>
+        </Tooltip>
+      ) : agent.last_transport === 'http' ? (
+        <Tooltip content="Reports over HTTP polling">
+          <span><Badge tone="neutral" size="sm">HTTP</Badge></span>
+        </Tooltip>
+      ) : null}
+      {certDays !== null && (
+        <Tooltip content={`Client certificate ${agent.cert_fingerprint?.slice(0, 23)}… expires ${new Date(agent.cert_expires_at!).toLocaleDateString()}`}>
+          <span>
+            <Badge tone={certDays < 0 ? 'crit' : certDays < 14 ? 'warn' : 'neutral'} size="sm">
+              {certDays < 0 ? 'Certificate expired' : `Cert ${certDays}d`}
+            </Badge>
+          </span>
+        </Tooltip>
+      )}
+      {agent.require_mtls === 1 && (
+        <Tooltip content="The API key alone is refused: this agent must use its certificate">
+          <span><Badge tone="info" size="sm"><Lock className="h-3 w-3" /> mTLS required</Badge></span>
+        </Tooltip>
+      )}
+      {agent.rotate_requested_at && (
+        <Tooltip content="Waiting for the agent to fetch a new certificate">
+          <span><Badge tone="warn" size="sm">Rotation pending</Badge></span>
+        </Tooltip>
+      )}
+    </div>
+  );
 }
 
 function timeAgo(ts: number | null): string {
@@ -87,6 +162,12 @@ export function AgentManager() {
   const [creating, setCreating] = useState(false);
   const [installTab, setInstallTab] = useState('proxmox');
   const [justCreated, setJustCreated] = useState<{ agent: Agent; apiKey: string } | null>(null);
+  const [rotatedKey, setRotatedKey] = useState<{ hostName: string; apiKey: string; certificateRevoked: boolean } | null>(null);
+  const [pki, setPki] = useState<AgentPki | null>(null);
+  const [pending, setPending] = useState<PendingAction | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [notice, setNotice] = useState<{ tone: 'success' | 'crit'; text: string } | null>(null);
+  const canManage = useAuthStore((s) => s.has('settings.manage'));
 
   const fetchAgents = useCallback(async () => {
     try {
@@ -101,6 +182,12 @@ export function AgentManager() {
   }, []);
 
   useEffect(() => { void fetchAgents(); }, [fetchAgents]);
+  useEffect(() => {
+    api.get<AgentPki>('/admin/agents/pki').then(setPki).catch(() => setPki(null));
+  }, []);
+  const refreshQuietly = useCallback(() => {
+    api.get<{ agents: Agent[] }>('/admin/agents').then((r) => setAgents(r.agents)).catch(() => {});
+  }, []);
 
   const openInstallGuide = (target: { hostName: string; hostId: string; ip: string; apiKeyPrefix: string } | null) => {
     setInstallGuideTarget(target);
@@ -139,6 +226,13 @@ export function AgentManager() {
           status: 'pending',
           last_report_at: null,
           created_at: Date.now(),
+          cert_fingerprint: null,
+          cert_expires_at: null,
+          enrolled_at: null,
+          require_mtls: 0,
+          rotate_requested_at: null,
+          last_auth: null,
+          last_transport: null,
         },
         apiKey: res.apiKey,
       });
@@ -153,17 +247,49 @@ export function AgentManager() {
     }
   };
 
-  const deleteAgent = async (id: string) => {
-    if (!confirm('Delete this agent? It will stop receiving data.')) return;
-    await api.delete(`/admin/agents/${id}`);
-    void fetchAgents();
-  };
-
-  const rotateKey = async (id: string) => {
-    if (!confirm('Rotate API key? The old key will stop working immediately.')) return;
-    const res = await api.post<{ apiKey: string }>(`/admin/agents/${id}/rotate-key`);
-    setCopiedKey(res.apiKey);
-    void copyToClipboard(res.apiKey);
+  const runPending = async () => {
+    if (!pending) return;
+    setActionBusy(true);
+    const { agent } = pending;
+    try {
+      switch (pending.kind) {
+        case 'delete':
+          await api.delete(`/admin/agents/${agent.id}`);
+          setNotice({ tone: 'success', text: `${agent.host_name} deleted. Its key and certificate no longer work.` });
+          break;
+        case 'rotate-key': {
+          const res = await api.post<{ apiKey: string; certificateRevoked?: boolean }>(`/admin/agents/${agent.id}/rotate-key`);
+          setRotatedKey({ hostName: agent.host_name, apiKey: res.apiKey, certificateRevoked: res.certificateRevoked === true });
+          break;
+        }
+        case 'rotate-cert': {
+          const res = await api.post<{ delivered: boolean }>(`/admin/agents/${agent.id}/rotate-certificate`);
+          setNotice({
+            tone: 'success',
+            text: res.delivered
+              ? `${agent.host_name} was told to fetch a new certificate now.`
+              : `${agent.host_name} will fetch a new certificate with its next report.`,
+          });
+          break;
+        }
+        case 'require-mtls':
+          await api.put(`/admin/agents/${agent.id}/require-mtls`, { required: pending.required });
+          setNotice({
+            tone: 'success',
+            text: pending.required
+              ? `${agent.host_name} must now use its certificate. Its API key alone is refused.`
+              : `${agent.host_name} may use its API key again.`,
+          });
+          break;
+      }
+      setPending(null);
+      void fetchAgents();
+    } catch (e) {
+      setNotice({ tone: 'crit', text: e instanceof ApiError ? e.message.replace(/_/g, ' ') : 'The action failed' });
+      setPending(null);
+    } finally {
+      setActionBusy(false);
+    }
   };
 
   const copyToClipboard = async (text: string) => {
@@ -193,6 +319,60 @@ export function AgentManager() {
           </Button>
         </div>
       </div>
+
+      <AgentEnrollment pki={pki} canManage={canManage} onEnrolled={refreshQuietly} />
+
+      <AnimatePresence>
+        {notice && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            role="status"
+            className={cn(
+              'flex items-start justify-between gap-3 rounded-xl border p-3 text-xs',
+              notice.tone === 'success' ? 'border-success/25 bg-success/5 text-success' : 'border-crit/25 bg-crit/5 text-crit',
+            )}
+          >
+            <span>{notice.text}</span>
+            <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss" className="cursor-pointer opacity-70 hover:opacity-100">
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {rotatedKey && (
+          <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            className="rounded-xl border border-warn/25 bg-warn/5 p-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-warn">New API key for {rotatedKey.hostName}</div>
+                <p className="mt-1 text-xs text-text-muted">
+                  The old key stopped working. Put this one in the agent's key file and restart it. It won't be shown again.{' '}
+                  {rotatedKey.certificateRevoked
+                    ? 'Its certificate came from the old key, so it was revoked too; the agent requests a new one with the new key.'
+                    : 'An enrolled agent keeps reporting with its certificate meanwhile.'}
+                </p>
+                <div className="mt-2 flex items-center gap-2">
+                  <code className="rounded-lg bg-surface px-3 py-1.5 font-mono text-xs break-all text-text-primary select-all">{rotatedKey.apiKey}</code>
+                  <Button variant="ghost" size="sm" onClick={() => void copyToClipboard(rotatedKey.apiKey)} aria-label="Copy key">
+                    {copiedKey === rotatedKey.apiKey ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
+                  </Button>
+                </div>
+              </div>
+              <button type="button" onClick={() => setRotatedKey(null)} aria-label="Dismiss" className="cursor-pointer text-text-muted hover:text-text-primary">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Just-created banner with API key */}
       <AnimatePresence>
@@ -298,6 +478,7 @@ export function AgentManager() {
                           Last report {timeAgo(agent.last_report_at)}
                         </span>
                       </div>
+                      <SecurityBadges agent={agent} />
                       {agent.status === 'online' && (
                         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-text-secondary">
                           <span>CPU {agent.cpu_usage.toFixed(1)}%</span>
@@ -326,12 +507,40 @@ export function AgentManager() {
                     >
                       <BookOpen className="h-3.5 w-3.5" />
                     </Button>
-                    <Button variant="ghost" size="sm" onClick={() => void rotateKey(agent.id)}>
-                      <Key className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button variant="ghost" size="sm" onClick={() => void deleteAgent(agent.id)}>
-                      <Trash2 className="h-3.5 w-3.5 text-crit" />
-                    </Button>
+                    {canManage && agent.cert_fingerprint && (
+                      <>
+                        <Tooltip content="Issue a new client certificate">
+                          <Button variant="ghost" size="sm" aria-label="Rotate certificate" onClick={() => setPending({ kind: 'rotate-cert', agent })}>
+                            <RefreshCw className="h-3.5 w-3.5" />
+                          </Button>
+                        </Tooltip>
+                        <Tooltip content={agent.require_mtls ? 'Allow the API key again' : 'Require mTLS (refuse the API key alone)'}>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={agent.require_mtls ? 'Allow API key' : 'Require mTLS'}
+                            aria-pressed={agent.require_mtls === 1}
+                            onClick={() => setPending({ kind: 'require-mtls', agent, required: agent.require_mtls !== 1 })}
+                          >
+                            {agent.require_mtls ? <Lock className="h-3.5 w-3.5 text-info" /> : <ShieldAlert className="h-3.5 w-3.5" />}
+                          </Button>
+                        </Tooltip>
+                      </>
+                    )}
+                    {canManage && (
+                      <>
+                        <Tooltip content="Rotate the API key">
+                          <Button variant="ghost" size="sm" aria-label="Rotate API key" onClick={() => setPending({ kind: 'rotate-key', agent })}>
+                            <Key className="h-3.5 w-3.5" />
+                          </Button>
+                        </Tooltip>
+                        <Tooltip content="Delete agent">
+                          <Button variant="ghost" size="sm" aria-label="Delete agent" onClick={() => setPending({ kind: 'delete', agent })}>
+                            <Trash2 className="h-3.5 w-3.5 text-crit" />
+                          </Button>
+                        </Tooltip>
+                      </>
+                    )}
                   </div>
                 </div>
               </motion.div>
@@ -339,6 +548,31 @@ export function AgentManager() {
           })}
         </div>
       )}
+
+      <ConfirmModal
+        open={pending !== null}
+        onClose={() => setPending(null)}
+        onConfirm={runPending}
+        busy={actionBusy}
+        tone={pending?.kind === 'delete' || pending?.kind === 'rotate-key' ? 'danger' : 'warning'}
+        title={
+          pending?.kind === 'delete' ? `Delete ${pending.agent.host_name}?`
+            : pending?.kind === 'rotate-key' ? `Rotate the API key of ${pending.agent.host_name}?`
+              : pending?.kind === 'rotate-cert' ? `Rotate the certificate of ${pending.agent.host_name}?`
+                : pending?.kind === 'require-mtls' && pending.required ? `Require mTLS for ${pending.agent.host_name}?`
+                  : `Allow the API key for ${pending?.agent.host_name ?? 'this agent'}?`
+        }
+        description={
+          pending?.kind === 'delete' ? 'It stops reporting at once: its API key and certificate are revoked and its live connection is closed.'
+            : pending?.kind === 'rotate-key' ? 'The current key stops working immediately, and so does a certificate the agent obtained with it (enrolled certificates stay). You will need to put the new key on the host.'
+              : pending?.kind === 'rotate-cert' ? 'The agent generates a new key pair and fetches a new certificate. Its current certificate stays valid until the new one is first used.'
+                : pending?.kind === 'require-mtls' && pending.required ? 'Requests that carry only the API key will be refused. If the host can\'t reach the mTLS listener, it will stop reporting.'
+                  : 'The agent may fall back to its API key when the mTLS listener is unreachable.'
+        }
+        confirmLabel={
+          pending?.kind === 'delete' ? 'Delete' : pending?.kind === 'rotate-key' ? 'Rotate key' : pending?.kind === 'rotate-cert' ? 'Rotate certificate' : pending?.kind === 'require-mtls' && pending.required ? 'Require mTLS' : 'Allow API key'
+        }
+      />
 
       {/* Create agent dialog */}
       <AnimatePresence>
@@ -445,17 +679,44 @@ export function AgentManager() {
               </div>
 
               <div className="mt-4 space-y-3">
-                <InstallStep num={1} title="Get a reviewed Agent release">
-                  <CodeBlock>{`git clone https://github.com/johnvexcoder/nexora-agent.git nexora-agent
-cd nexora-agent
-git checkout YOUR_REVIEWED_AGENT_TAG`}</CodeBlock>
-                  <p className="text-xs text-text-muted">Follow PRODUCTION.md in that release for Linux prerequisites, Compose or native installation. Container monitoring runs on Linux hosts.</p>
+                <InstallStep num={1} title="Create an enrollment token">
+                  <p className="text-xs text-text-muted">
+                    Use <b>New token</b> under “Enroll a host”. One token can enroll one host, or a batch if you raise its use count.
+                  </p>
                 </InstallStep>
-                <InstallStep num={2} title="Save the pairing key">
-                  <p className="text-xs text-text-muted">Save the key shown above in a private file. Set DASHBOARD_URL to https://YOUR_DASHBOARD/api. For private LAN HTTP, use port 3000 and explicitly allow insecure HTTP as documented.</p>
+                <InstallStep num={2} title={installTab === 'others' ? 'Run the agent container' : 'Install and enroll'}>
+                  {installTab === 'others' ? (
+                    <>
+                      <CodeBlock>{`git clone https://github.com/johnvexcoder/nexora-agent.git && cd nexora-agent
+mkdir -p secrets && printf '%s\\n' 'hl_YOUR_KEY' > secrets/agent-api-key && chmod 600 secrets/agent-api-key
+DASHBOARD_URL=https://YOUR_DASHBOARD/api docker compose up -d --build`}</CodeBlock>
+                      <p className="text-xs text-text-muted">
+                        The container uses an API key: create one with <b>New Agent</b>. Token enrollment and mTLS need the native
+                        agent (the other tabs).
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <CodeBlock>{`curl -fsSL https://github.com/johnvexcoder/nexora-agent/releases/latest/download/get.sh \
+  | sudo NEXORA_ENROLL_TOKEN=nxe_YOUR_TOKEN sh -s -- --dashboard-url https://YOUR_DASHBOARD/api`}</CodeBlock>
+                      <p className="text-xs text-text-muted">
+                        The token panel fills in this command for you. On a plain-HTTP LAN dashboard add <code>--allow-insecure-http</code>.
+                        {installTab === 'proxmox' && ' On Proxmox VE, run it on the node itself to report VMs and containers.'}
+                      </p>
+                    </>
+                  )}
                 </InstallStep>
-                <InstallStep num={3} title="Verify pairing">
-                  <p className="text-xs text-text-muted">Confirm successful registration in the Agent logs and fresh metrics here. Missing Docker metrics require the optional Docker socket configuration on the Agent host.</p>
+                <InstallStep num={3} title="Open the mTLS port">
+                  <p className="text-xs text-text-muted">
+                    Agents prefer the mTLS listener (port 4443 by default; publish it with AGENT_TLS_BIND_ADDRESS). If it can't be
+                    reached they fall back to the API key, so enrollment still works.
+                  </p>
+                </InstallStep>
+                <InstallStep num={4} title="Verify">
+                  <p className="text-xs text-text-muted">
+                    The host appears here with an <b>mTLS</b> and <b>Live</b> badge. On the host, <code>nexora-agent diagnose</code> checks the
+                    certificate and both connections.
+                  </p>
                 </InstallStep>
               </div>
             </motion.div>

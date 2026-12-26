@@ -41,6 +41,15 @@ export const config = {
     pollIntervalMs: int(process.env.PROXMOX_POLL_INTERVAL_MS, 5000),
     enabled: !!(process.env.PROXMOX_HOST && process.env.PROXMOX_TOKEN_ID && process.env.PROXMOX_TOKEN_SECRET),
   },
+  /** Dedicated mTLS listener for enrolled agents (Phase 2b). */
+  agentTls: {
+    enabled: bool(process.env.AGENT_TLS_ENABLED, true),
+    port: int(process.env.AGENT_TLS_PORT, 4443),
+    /** Port agents dial, when a container or NAT maps it to another number. */
+    publicPort: int(process.env.AGENT_TLS_PUBLIC_PORT ?? process.env.AGENT_TLS_PORT, 4443),
+    /** Optional https://host:port that agents dial instead of DASHBOARD_URL's host. */
+    publicUrl: (process.env.AGENT_TLS_PUBLIC_URL ?? '').trim().replace(/\/+$/, ''),
+  },
   docker: {
     enabled: bool(process.env.DOCKER_ENABLED, false),
     /** unix socket path, or a tcp://host:port DOCKER_HOST-style endpoint */
@@ -63,6 +72,15 @@ export function validateProductionConfig(): void {
   const proxmoxFields = [config.proxmox.host, config.proxmox.tokenId, config.proxmox.tokenSecret];
   if (proxmoxFields.some(Boolean) && !proxmoxFields.every(Boolean)) errors.push('Set all three PROXMOX_HOST, PROXMOX_TOKEN_ID and PROXMOX_TOKEN_SECRET values');
 
+  if (config.agentTls.port > 65535 || config.agentTls.publicPort > 65535) errors.push('AGENT_TLS_PORT and AGENT_TLS_PUBLIC_PORT must be between 1 and 65535');
+  if (config.agentTls.publicUrl) {
+    let ok = false;
+    try {
+      const u = new URL(config.agentTls.publicUrl);
+      ok = u.protocol === 'https:' && (u.pathname === '/' || u.pathname === '') && !u.search && !u.hash && !u.username;
+    } catch { ok = false; }
+    if (!ok) errors.push('AGENT_TLS_PUBLIC_URL must be an https://host[:port] origin without a path');
+  }
   if (config.demoResetAdmin && config.deploymentProfile !== 'development') {
     errors.push('DEMO_RESET_ADMIN is only allowed with DEPLOYMENT_PROFILE=development');
   }

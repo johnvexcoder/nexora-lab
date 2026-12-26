@@ -6,6 +6,7 @@ import { loadSessionByCookieHeader, type SessionUser } from '../security/session
 import { getBoolSetting } from '../security/settings';
 import { config } from '../config';
 import { applySensorFlags } from '../security/features';
+import { agentStreams, STREAM_PATH } from '../services/agentStream';
 
 /**
  * Heartbeat tuning. The liveness check uses an APP-LEVEL ping/pong exchanged as
@@ -51,9 +52,10 @@ export interface WsHandles {
 }
 
 export function attachWebSocket(httpServer: HttpServer, broadcaster: TelemetryBroadcaster): WsHandles {
+  // One upgrade router for both WebSocket endpoints: a ws server attached
+  // with { server, path } rejects every upgrade for any other path.
   const wss = new WebSocketServer({
-    server: httpServer,
-    path: '/ws',
+    noServer: true,
     perMessageDeflate: false,
     maxPayload: 4096,
     verifyClient: (info, done) => {
@@ -73,6 +75,12 @@ export function attachWebSocket(httpServer: HttpServer, broadcaster: TelemetryBr
       }
       done(false, 401, 'unauthorized');
     },
+  });
+  httpServer.on('upgrade', (req, socket, head) => {
+    const path = (req.url ?? '').split('?')[0];
+    if (path === '/ws') wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+    else if (path === STREAM_PATH) agentStreams.handleUpgrade(req, socket, head);
+    else socket.destroy();
   });
   const clients = new Set<WsClient>();
 

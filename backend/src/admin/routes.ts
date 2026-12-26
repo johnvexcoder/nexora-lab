@@ -39,6 +39,16 @@ import { passwordStrength } from '../security/passwordPolicy';
 import { notifyDispatcher } from '../services/notifyDispatch';
 import { config } from '../config';
 import { listQuickActions, saveQuickActions } from '../services/quickActions';
+import { agentStreams } from '../services/agentStream';
+import {
+  createEnrollmentToken,
+  listEnrollmentTokens,
+  revokeEnrollmentToken,
+  TOKEN_MAX_USES,
+  TOKEN_TTL_MAX_MINUTES,
+  TOKEN_TTL_MIN_MINUTES,
+} from '../services/agentEnrollment';
+import { getAgentCa, mtlsAdvert, CLIENT_CERT_DAYS } from '../security/agentPki';
 
 /**
  * Settings keys that can be changed via the API. Everything else (modes,
@@ -564,8 +574,94 @@ export function createAdminRouter(): Router {
   // --- Agents ---
   router.get('/agents', requireAuth, requirePermission('settings.view'), (_req: Request, res: Response) => {
     const db = getDb();
-    const rows = db.prepare('SELECT * FROM agents ORDER BY created_at DESC').all();
-    res.json({ agents: rows });
+    const rows = db.prepare('SELECT * FROM agents ORDER BY created_at DESC').all() as Array<Record<string, unknown>>;
+    // The key hash stays server-side: nothing in the UI needs it.
+    res.json({ agents: rows.map(({ api_key_hash: _hash, ...r }) => ({ ...r, stream: agentStreams.status(String(r.id)) })) });
+  });
+
+  // Agent PKI facts for the enrollment UI (the CA fingerprint lets an
+  // operator check what an agent pinned).
+  router.get('/agents/pki', requireAuth, requirePermission('settings.view'), (_req: Request, res: Response) => {
+    const ca = getAgentCa();
+    res.json({ caFingerprint: ca.fingerprint, caExpiresAt: ca.expiresAt, clientCertDays: CLIENT_CERT_DAYS, ...mtlsAdvert(), mtlsEnabled: config.agentTls.enabled });
+  });
+
+  router.get('/agents/enrollment-tokens', requireAuth, requirePermission('settings.view'), (_req: Request, res: Response) => {
+    res.json({ tokens: listEnrollmentTokens() });
+  });
+
+  router.post('/agents/enrollment-tokens', requireAuth, checkDemoRestriction, requirePermission('settings.manage'), (req: Request, res: Response) => {
+    const user = req.auth!.user;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const ttlMinutes = Number(body.ttlMinutes ?? 60);
+    const maxUses = Number(body.maxUses ?? 1);
+    const label = String(body.label ?? '').trim();
+    if (!Number.isInteger(ttlMinutes) || ttlMinutes < TOKEN_TTL_MIN_MINUTES || ttlMinutes > TOKEN_TTL_MAX_MINUTES) {
+      res.status(400).json({ error: `ttlMinutes must be an integer from ${TOKEN_TTL_MIN_MINUTES} to ${TOKEN_TTL_MAX_MINUTES}` });
+      return;
+    }
+    if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > TOKEN_MAX_USES) {
+      res.status(400).json({ error: `maxUses must be an integer from 1 to ${TOKEN_MAX_USES}` });
+      return;
+    }
+    if (label.length > 80 || [...label].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)) {
+      res.status(400).json({ error: 'label must be at most 80 printable characters' });
+      return;
+    }
+    const { token, row } = createEnrollmentToken({ label, ttlMinutes, maxUses, createdBy: user.username });
+    audit({ ts: Date.now(), userId: user.id, username: user.username, role: user.role, ip: req.ip, userAgent: req.headers['user-agent'], action: 'agent.enrollment_token_created', target: row.id, result: 'success', details: JSON.stringify({ label, ttlMinutes, maxUses }) });
+    res.json({ token, ...row, status: 'active' });
+  });
+
+  router.delete('/agents/enrollment-tokens/:id', requireAuth, checkDemoRestriction, requirePermission('settings.manage'), (req: Request, res: Response) => {
+    const user = req.auth!.user;
+    if (!revokeEnrollmentToken(String(req.params.id))) {
+      res.status(404).json({ error: 'Token not found or already revoked' });
+      return;
+    }
+    audit({ ts: Date.now(), userId: user.id, username: user.username, role: user.role, ip: req.ip, userAgent: req.headers['user-agent'], action: 'agent.enrollment_token_revoked', target: String(req.params.id), result: 'success' });
+    res.json({ ok: true });
+  });
+
+  router.post('/agents/:id/rotate-certificate', requireAuth, checkDemoRestriction, requirePermission('settings.manage'), (req: Request, res: Response) => {
+    const user = req.auth!.user;
+    const db = getDb();
+    const agent = db.prepare('SELECT id, host_id, cert_fingerprint FROM agents WHERE id = ?').get(req.params.id) as Record<string, unknown> | undefined;
+    if (!agent) {
+      res.status(404).json({ error: 'Agent not found' });
+      return;
+    }
+    if (!agent.cert_fingerprint) {
+      res.status(409).json({ error: 'agent_has_no_certificate', message: 'This agent authenticates with an API key only. Enroll it, or update it to an agent that requests a certificate.' });
+      return;
+    }
+    db.prepare('UPDATE agents SET rotate_requested_at = ?, updated_at = ? WHERE id = ?').run(Date.now(), Date.now(), agent.id);
+    const delivered = agentStreams.requestRotation(String(agent.id));
+    audit({ ts: Date.now(), userId: user.id, username: user.username, role: user.role, ip: req.ip, userAgent: req.headers['user-agent'], action: 'agent.certificate_rotation_requested', target: String(agent.host_id), result: 'success', details: JSON.stringify({ delivered }) });
+    res.json({ ok: true, delivered });
+  });
+
+  router.put('/agents/:id/require-mtls', requireAuth, checkDemoRestriction, requirePermission('settings.manage'), (req: Request, res: Response) => {
+    const user = req.auth!.user;
+    const required = (req.body as Record<string, unknown> | undefined)?.required;
+    if (typeof required !== 'boolean') {
+      res.status(400).json({ error: 'required must be true or false' });
+      return;
+    }
+    const db = getDb();
+    const agent = db.prepare('SELECT id, host_id, cert_fingerprint FROM agents WHERE id = ?').get(req.params.id) as Record<string, unknown> | undefined;
+    if (!agent) {
+      res.status(404).json({ error: 'Agent not found' });
+      return;
+    }
+    if (required && !agent.cert_fingerprint) {
+      res.status(409).json({ error: 'agent_has_no_certificate', message: 'The agent has no client certificate yet, so requiring mTLS would lock it out.' });
+      return;
+    }
+    db.prepare('UPDATE agents SET require_mtls = ?, updated_at = ? WHERE id = ?').run(required ? 1 : 0, Date.now(), agent.id);
+    agentStreams.revalidate(String(agent.id));
+    audit({ ts: Date.now(), userId: user.id, username: user.username, role: user.role, ip: req.ip, userAgent: req.headers['user-agent'], action: required ? 'agent.mtls_required' : 'agent.mtls_optional', target: String(agent.host_id), result: 'success' });
+    res.json({ ok: true, required });
   });
 
   router.post('/agents', requireAuth, checkDemoRestriction, requirePermission('settings.manage'), (req: Request, res: Response) => {
@@ -611,6 +707,7 @@ export function createAdminRouter(): Router {
     }
 
     db.prepare('DELETE FROM agents WHERE id = ?').run(req.params.id);
+    agentStreams.revalidate(String(req.params.id));
     audit({ ts: Date.now(), userId: user.id, username: user.username, role: user.role, ip: req.ip, userAgent: req.headers['user-agent'], action: 'agent.deleted', target: String(agent.host_id), result: 'success' });
     res.json({ ok: true });
   });
@@ -627,11 +724,24 @@ export function createAdminRouter(): Router {
     const plain = `hl_${randomBytes(32)}`;
     const prefix = plain.slice(0, 12);
     const hash = sha256(plain);
-    db.prepare('UPDATE agents SET api_key_prefix = ?, api_key_hash = ?, updated_at = ? WHERE id = ?')
-      .run(prefix, hash, Date.now(), req.params.id);
+    // A certificate obtained with the API key alone falls with the key:
+    // otherwise whoever leaked the key would keep access through it. The
+    // agent requests a new one with its new key. Enrolled lineages stay.
+    const certificateRevoked = Boolean(agent.cert_fingerprint) && agent.cert_origin !== 'enroll';
+    db.transaction(() => {
+      db.prepare('UPDATE agents SET api_key_prefix = ?, api_key_hash = ?, updated_at = ? WHERE id = ?')
+        .run(prefix, hash, Date.now(), req.params.id);
+      if (certificateRevoked) {
+        db.prepare(
+          `UPDATE agents SET cert_fingerprint = '', cert_fingerprint_prev = '', cert_expires_at = NULL, cert_origin = '',
+             require_mtls = 0, rotate_requested_at = NULL WHERE id = ?`,
+        ).run(req.params.id);
+      }
+    })();
+    agentStreams.revalidate(String(req.params.id));
 
-    audit({ ts: Date.now(), userId: user.id, username: user.username, role: user.role, ip: req.ip, userAgent: req.headers['user-agent'], action: 'agent.key_rotated', target: String(agent.host_id), result: 'success' });
-    res.json({ apiKey: plain });
+    audit({ ts: Date.now(), userId: user.id, username: user.username, role: user.role, ip: req.ip, userAgent: req.headers['user-agent'], action: 'agent.key_rotated', target: String(agent.host_id), result: 'success', details: JSON.stringify({ certificateRevoked }) });
+    res.json({ apiKey: plain, certificateRevoked });
   });
 
   return router;

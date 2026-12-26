@@ -20,6 +20,8 @@ import { registerNotificationBus } from './services/notificationBus';
 import { startSslChecker } from './services/sslChecker';
 import { startUptimeKumaMonitor } from './services/uptimeKumaMonitor';
 import { startNetworkBandwidth } from './services/networkBandwidth';
+import { createAgentTlsServer } from './services/agentTls';
+import { pruneEnrollmentTokens } from './services/agentEnrollment';
 
 async function bootstrap(): Promise<void> {
   validateProductionConfig();
@@ -160,6 +162,20 @@ async function bootstrap(): Promise<void> {
   startSslChecker();
   startUptimeKumaMonitor();
   startNetworkBandwidth();
+
+  if (config.agentTls.enabled) {
+    try {
+      const agentTls = createAgentTlsServer();
+      agentTls.on('error', (err) => console.error('[nexora] agent mTLS listener error:', err.message));
+      agentTls.listen(config.agentTls.port, config.host, () => {
+        console.log(`[nexora] agent mTLS listener on ${config.host}:${config.agentTls.port}`);
+      });
+    } catch (err) {
+      console.error('[nexora] agent mTLS listener disabled:', err instanceof Error ? err.message : err);
+    }
+  }
+  pruneEnrollmentTokens();
+  setInterval(pruneEnrollmentTokens, 6 * 3_600_000).unref();
 
   server.listen(config.port, config.host, () => {
     console.log(`[nexora] backend listening on http://${config.host}:${config.port}`);

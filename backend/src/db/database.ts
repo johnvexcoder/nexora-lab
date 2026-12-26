@@ -250,6 +250,38 @@ function migrate(database: Database.Database): void {
   if (!hasAgentCol('host_type_detected')) database.exec("ALTER TABLE agents ADD COLUMN host_type_detected TEXT NOT NULL DEFAULT ''");
   if (!hasAgentCol('hypervisor')) database.exec("ALTER TABLE agents ADD COLUMN hypervisor TEXT NOT NULL DEFAULT ''");
   if (!hasAgentCol('tags_json')) database.exec("ALTER TABLE agents ADD COLUMN tags_json TEXT NOT NULL DEFAULT '{}'");
+  // Phase 2b: enrollment, mTLS client certificates and the stream channel.
+  if (!hasAgentCol('cert_fingerprint')) database.exec("ALTER TABLE agents ADD COLUMN cert_fingerprint TEXT NOT NULL DEFAULT ''");
+  if (!hasAgentCol('cert_fingerprint_prev')) database.exec("ALTER TABLE agents ADD COLUMN cert_fingerprint_prev TEXT NOT NULL DEFAULT ''");
+  if (!hasAgentCol('cert_expires_at')) database.exec('ALTER TABLE agents ADD COLUMN cert_expires_at INTEGER');
+  if (!hasAgentCol('enrolled_at')) database.exec('ALTER TABLE agents ADD COLUMN enrolled_at INTEGER');
+  if (!hasAgentCol('require_mtls')) database.exec('ALTER TABLE agents ADD COLUMN require_mtls INTEGER NOT NULL DEFAULT 0');
+  if (!hasAgentCol('rotate_requested_at')) database.exec('ALTER TABLE agents ADD COLUMN rotate_requested_at INTEGER');
+  if (!hasAgentCol('last_auth')) database.exec("ALTER TABLE agents ADD COLUMN last_auth TEXT NOT NULL DEFAULT ''");
+  if (!hasAgentCol('last_transport')) database.exec("ALTER TABLE agents ADD COLUMN last_transport TEXT NOT NULL DEFAULT ''");
+  // What the current certificate's lineage rests on: 'enroll' (a token) or
+  // 'key' (the API key alone). Rotating the key revokes 'key' certificates.
+  if (!hasAgentCol('cert_origin')) database.exec("ALTER TABLE agents ADD COLUMN cert_origin TEXT NOT NULL DEFAULT ''");
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS agent_enrollment_tokens (
+      id TEXT PRIMARY KEY,
+      secret_enc TEXT NOT NULL,
+      label TEXT NOT NULL DEFAULT '',
+      max_uses INTEGER NOT NULL DEFAULT 1,
+      uses INTEGER NOT NULL DEFAULT 0,
+      expires_at INTEGER NOT NULL,
+      created_by TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      last_used_at INTEGER,
+      revoked_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS agent_pki (
+      name TEXT PRIMARY KEY,
+      cert_pem TEXT NOT NULL,
+      key_enc TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+  `);
 
   // Agent events table.
   database.exec(`

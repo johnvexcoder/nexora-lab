@@ -30,6 +30,8 @@ MOCK_MODE=false
 DEMO_RESET_ADMIN=false
 DASHBOARD_BIND_ADDRESS=127.0.0.1
 DASHBOARD_PORT=3000
+AGENT_TLS_BIND_ADDRESS=127.0.0.1
+AGENT_TLS_PORT=4443
 CORS_ORIGIN=http://localhost:3000
 COOKIE_SECURE=false
 DOCKER_ENABLED=false
@@ -61,14 +63,35 @@ If you supplied `ADMIN_INITIAL_PASSWORD`, remove it from `.env` and recreate the
 
 Set `DASHBOARD_BIND_ADDRESS` to the host's management-LAN address and `CORS_ORIGIN` to the exact browser origin, for example `http://192.168.50.10:3000`. Recreate with `docker compose up -d`. Multiple allowed origins can be comma separated. This also governs browser WebSocket origins.
 
+For remote agents to use mutual TLS, also set `AGENT_TLS_BIND_ADDRESS` to that address and permit TCP/4443 from the subnets your monitored hosts live on. The listener accepts only clients holding a certificate from the Core's agent CA and serves nothing but the agent endpoints. If it isn't reachable, agents fall back to their API key on port 3000.
+
 Permit TCP/3000 only from your trusted management subnet. Do not router-forward it or expose backend port 4000. Docker-published ports can bypass simple host firewall rules: enforce filtering using Docker-aware firewall rules and/or an upstream management-VLAN firewall, and test reachability from an untrusted host. HTTP exposes passwords and agent credentials to observers on that network; use HTTPS where possible.
 
 ## Pair a monitored host
 
+**With an enrollment token (recommended, native agent):**
+
+1. In Settings → Agents → Enroll a host, create a token. Choose how long it lives and how many hosts it may enroll. The token is shown once.
+2. Run the install command the dashboard shows on the host, as root. It installs the agent, then runs `nexora-agent enroll`. The agent generates its own key pair, receives a 90-day client certificate and an API key, writes `/etc/nexora-agent/agent.env`, and starts.
+3. Confirm the host shows the **mTLS** and **Live** badges. On the host, `nexora-agent diagnose` checks the certificate, the mTLS listener and the API-key path.
+
+The token secret never crosses the network and the API key comes back sealed, so enrollment over trusted-LAN HTTP doesn't expose either. Use HTTPS for the dashboard anyway.
+
+**With an API key (Compose agent, or older agents):**
+
 1. In Settings → Agents, create an agent for the host and save its full one-time API key. A displayed prefix is not a usable key.
 2. Follow [Nexora Agent's production guide](https://github.com/johnvexcoder/nexora-agent/blob/main/PRODUCTION.md) from the reviewed Agent tag. Set `DASHBOARD_URL=https://YOUR_HOST/api` (or `http://LAN_IP:3000/api` with `ALLOW_INSECURE_HTTP=true` for trusted LAN HTTP). Port 4000 is private in Compose.
 3. Confirm registration and fresh metrics in both the Agent logs and dashboard. Authorize the Agent's optional Docker socket override only on Docker hosts. Do not mount a socket into the dashboard.
-4. Rotate the key in Settings when needed and replace the Agent key file. Native agents reload the key per request. For Compose file secrets, recreate the Agent after replacing the host file so the bind mount sees the new file.
+
+A native agent that starts with only an API key requests a client certificate by itself and moves to mTLS when the listener is reachable.
+
+**Keys and certificates:**
+
+- Certificates renew automatically 30 days before they expire. **Rotate certificate** asks the agent for a new one immediately (pushed over its live connection, otherwise with its next report). The old certificate keeps working until the new one is first used.
+- **Require mTLS** refuses the API key alone for that agent. Enable it only once the agent shows the mTLS badge, because a host that can't reach port 4443 then stops reporting.
+- Rotate the API key in Settings when needed and replace the Agent key file. Native agents reload the key per request. For Compose file secrets, recreate the Agent after replacing the host file so the bind mount sees the new file. An enrolled agent keeps reporting with its certificate meanwhile. A certificate the agent obtained with its API key alone is revoked with the key; the agent requests a new one once it has the new key.
+- Deleting an agent revokes its key and certificate and closes its live connection at once.
+- The agent CA's private key is encrypted with the secrets key and moves with database backups. Its fingerprint is shown under Enroll a host; agents pin it at enrollment.
 
 Optional direct Proxmox polling needs all of `PROXMOX_HOST`, `PROXMOX_TOKEN_ID`, and `PROXMOX_TOKEN_SECRET`; use a read-only monitoring token and trusted TLS certificates. `PROXMOX_VERIFY_TLS=true` is the default. Import your private CA using an explicit trust bundle if needed. Agent-only operation is valid; an empty dashboard before pairing is expected.
 
@@ -82,9 +105,9 @@ nexora.example.com {
 }
 ```
 
-Replace the hostname with your own and arrange certificate issuance. Caddy handles WebSocket upgrades. Other proxies must forward `/`, `/api/`, and `/ws`, preserve Host, and support WebSocket upgrades with a long read timeout. A proxy in another container cannot use its own loopback to reach Nexora Lab: use an explicitly configured private network instead.
+Replace the hostname with your own and arrange certificate issuance. Caddy handles WebSocket upgrades. Other proxies must forward `/`, `/api/`, `/ws` and `/api/agent/stream`, preserve Host, and support WebSocket upgrades with a long read timeout. A proxy in another container cannot use its own loopback to reach Nexora Lab: use an explicitly configured private network instead.
 
-Set `DEPLOYMENT_PROFILE=hardened`, `COOKIE_SECURE=true`, `CORS_ORIGIN=https://nexora.example.com`, `MOCK_MODE=false`, a 32+ character random encryption key, and verified Proxmox TLS. Recreate the containers. Permit only the proxy's TCP/443 (and TCP/80 if required for certificate issuance) externally. Keep 3000/4000 unreachable externally. Test HTTPS login, Secure cookies, logout, WebSocket updates, and agent pairing through the real proxy. Do not publish until these checks pass. Public `/api/health` is coarse liveness, not confirmation that every monitored host is reachable; authenticated `/api/diagnostics` provides provider detail.
+Set `DEPLOYMENT_PROFILE=hardened`, `COOKIE_SECURE=true`, `CORS_ORIGIN=https://nexora.example.com`, `MOCK_MODE=false`, a 32+ character random encryption key, and verified Proxmox TLS. Recreate the containers. Permit only the proxy's TCP/443 (and TCP/80 if required for certificate issuance) externally. Keep 3000/4000 unreachable externally. The agent mTLS port (4443) terminates TLS itself and must not sit behind a TLS-terminating proxy; forward it as plain TCP if agents connect from outside, and set `AGENT_TLS_PUBLIC_URL=https://HOST:PORT` (or `AGENT_TLS_PUBLIC_PORT`) when the address agents use differs from the dashboard host and port 4443. Test HTTPS login, Secure cookies, logout, WebSocket updates, and agent pairing through the real proxy. Do not publish until these checks pass. Public `/api/health` is coarse liveness, not confirmation that every monitored host is reachable; authenticated `/api/diagnostics` provides provider detail.
 
 ## Backups
 
@@ -154,6 +177,8 @@ docker compose up -d --wait
 - **Provider callback startup failure:** current CompositeProvider permits missing optional notification hooks. Rebuild the backend image and verify the running image matches the reviewed source.
 - **Login works but live updates fail:** confirm the exact `CORS_ORIGIN`, `/ws` proxy upgrade, and valid session. Revoked sessions are disconnected on the next broadcast. Secure cookies require HTTPS.
 - **Agent 401/404:** 401 means missing/revoked key; 404 often means a missing `/api` suffix or wrong port. Do not use a key prefix. Check host clock and logs.
+- **Agent shows "API key" instead of "mTLS":** the host can't reach the listener. Check `AGENT_TLS_BIND_ADDRESS`, the firewall for TCP/4443, and `nexora-agent diagnose` on the host. A `403 mtls_required` in the agent log means Require mTLS is on and the certificate path is failing.
+- **Enrollment errors:** `enrollment_clock_skew` means the host clock is more than 5 minutes off (enable NTP). `enrollment_token_expired` covers expired, revoked and used-up tokens: create a new one. `host_already_enrolled` means an agent with that host id exists: delete it first, or re-enroll with `nexora-agent enroll --force` after deleting.
 - **Readiness or disk failure:** `docker compose logs --tail=100 backend frontend`; do not paste logs containing secrets publicly. Check disk space, volume ownership and `/api/diagnostics` after authenticating.
 - **Forgotten administrator:** stop the backend and run `docker compose run --rm --no-deps backend node dist/cli/dashboardctl.js reset-admin`. Save its one-time output securely; restart. Other CLI commands include `status`, `verify-db`, `recovery`, `repair-db`, and `emergency-unlock`.
 - **Encryption keys:** never change an existing environment key directly. Environment-key rotation is intentionally refused rather than silently damaging stored secrets; retain it during this rename. Offline file-key rotation (`rotate-secrets`) creates a pre-rotation database backup and keeps `secrets.key.previous`/`secrets.key.next` for interrupted-operation recovery. Stop the backend first, preserve the old DB/key, and after interruption restore that pair rather than guessing which key belongs to which database.

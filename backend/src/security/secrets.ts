@@ -76,6 +76,9 @@ export function rotateSecrets(): { reencrypted: number } {
         reencrypted += 1;
       }
     }
+    // The agent CA private key is encrypted with the same key.
+    const { reencryptCaKey } = require('./agentPki') as typeof import('./agentPki');
+    reencrypted += reencryptCaKey(oldKey, newKey);
   });
   const keyFile = path.join(config.dataDir, 'secrets.key');
   fs.writeFileSync(`${keyFile}.previous`, oldKey, { mode: 0o600 });
