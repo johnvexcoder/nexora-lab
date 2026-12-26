@@ -1,56 +1,162 @@
-import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { AnimatePresence, motion } from 'framer-motion';
-import { Bell, LogIn, LogOut, Search, Pencil, Wifi, WifiOff, RefreshCw, Clock } from 'lucide-react';
-import { useUiStore } from '@/store/ui';
-import { useNotificationStore } from '@/store/notifications';
-import { useAuthStore } from '@/store/auth';
+import { useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import {
+  Bell,
+  ChevronRight,
+  FlaskConical,
+  Keyboard,
+  LogIn,
+  LogOut,
+  Moon,
+  Pencil,
+  RefreshCw,
+  Rows3,
+  Search,
+  Settings,
+  Sun,
+  UserRound,
+} from 'lucide-react';
+import { BrandMark } from '@/components/branding/BrandMark';
+import {
+  Kbd,
+  MOD_KEY,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuLabel,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+  Popover,
+  PopoverClose,
+  PopoverContent,
+  PopoverTrigger,
+  Segmented,
+  Tooltip,
+} from '@/components/ui/primitives';
 import { endpoints } from '@/api/endpoints';
-import { cn } from '@/lib/utils';
-import { SEVERITY_META } from '@/lib/constants';
+import { getWsState, retryWsNow } from '@/api/ws';
+import { useClock } from '@/hooks/useClock';
 import { useNotifications } from '@/hooks/useNotifications';
 import { useTelemetry } from '@/hooks/useTelemetry';
-import { useClock } from '@/hooks/useClock';
-import { getWsState, retryWsNow } from '@/api/ws';
-import { formatClock } from '@/lib/utils';
+import { SEVERITY_META } from '@/lib/constants';
+import { routeUsesTimeRange, sectionFor } from '@/lib/navigation';
+import { cn, formatClock } from '@/lib/utils';
+import { useAuthStore } from '@/store/auth';
+import { useNotificationStore } from '@/store/notifications';
+import { useTheme, type ThemeAppearance, type ThemeDensity } from '@/store/theme';
+import { TIME_RANGES, useTimeRange } from '@/store/timeRange';
+import { useUiStore } from '@/store/ui';
+import type { HistoryRange } from '@/types';
 import { DispatchModal } from './DispatchModal';
+
+const ICON_BTN =
+  'relative flex size-8 shrink-0 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-hover data-[state=open]:text-text-primary';
+
+/** Public health check: works for guests, unlike /diagnostics. */
+function useHealth() {
+  return useQuery({ queryKey: ['health'], queryFn: endpoints.health, staleTime: 60_000 });
+}
+
+/* ── Breadcrumb ─────────────────────────────────────────────────────── */
+
+function Breadcrumb() {
+  const { pathname } = useLocation();
+  const { servers } = useTelemetry();
+  const section = sectionFor(pathname);
+  const hostId = pathname.match(/^\/servers\/([^/]+)$/)?.[1];
+  const host = hostId ? servers.find((s) => s.spec.id === decodeURIComponent(hostId)) : undefined;
+
+  return (
+    <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-1.5 text-[13px] md:flex">
+      {section && (
+        hostId ? (
+          <Link to={section.to} className="shrink-0 text-text-muted transition-colors hover:text-text-primary">
+            {section.label}
+          </Link>
+        ) : (
+          <span className="shrink-0 font-medium text-text-primary">{section.label}</span>
+        )
+      )}
+      {hostId && (
+        <>
+          <ChevronRight className="size-3.5 shrink-0 text-text-faint" aria-hidden="true" />
+          <span className="truncate font-medium text-text-primary">{host?.spec.name ?? decodeURIComponent(hostId)}</span>
+        </>
+      )}
+    </nav>
+  );
+}
+
+/* ── Demo-mode chip ─────────────────────────────────────────────────── */
+
+function DemoChip() {
+  const { data } = useHealth();
+  if (!data?.mockMode) return null;
+
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-info/30 bg-info/10 px-2 text-[11px] font-semibold text-info transition-colors hover:bg-info/15"
+        >
+          <FlaskConical className="size-3.5" />
+          <span className="hidden sm:inline">Demo data</span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent className="w-[300px] p-4">
+        <div className="flex items-center gap-2 text-[13px] font-semibold text-text-primary">
+          <FlaskConical className="size-4 text-info" /> You're exploring a demo lab
+        </div>
+        <p className="mt-2 text-xs leading-relaxed text-text-secondary">
+          Every host, metric and alert here is simulated, so you can try Nexora safely. Nothing touches real machines.
+        </p>
+        <p className="mt-2 text-xs leading-relaxed text-text-secondary">
+          To monitor your own lab, set <code className="rounded-sm bg-surface-input px-1 py-0.5 text-[11px]">MOCK_MODE=false</code> and pair an agent on each host.
+        </p>
+        <PopoverClose asChild>
+          <Link
+            to="/settings?tab=agents"
+            className="mt-3 inline-flex h-7 items-center rounded-lg bg-accent px-2.5 text-xs font-medium text-on-accent transition-colors hover:bg-accent-hover"
+          >
+            Set up agents
+          </Link>
+        </PopoverClose>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/* ── Live status ────────────────────────────────────────────────────── */
 
 function ConnectionStatus() {
   const { connected, wsStatus } = useTelemetry();
-  const { data: healthData } = useQuery({ queryKey: ['diagnostics'], queryFn: endpoints.diagnostics, staleTime: 30_000 });
-  const isDemo = healthData?.mockMode ?? false;
   const reconnectAttempt = wsStatus === 'reconnecting' ? getWsState().attempt : 0;
+  const state = wsStatus === 'reconnecting' ? 'reconnecting' : connected ? 'live' : 'offline';
+  const meta = {
+    live: { label: 'Live', dot: 'bg-success', text: 'text-text-secondary', tip: 'Receiving live telemetry' },
+    reconnecting: { label: 'Reconnecting', dot: 'bg-warn', text: 'text-warn', tip: `Reconnecting (attempt ${reconnectAttempt})` },
+    offline: { label: 'Offline', dot: 'bg-crit', text: 'text-crit', tip: 'Live telemetry disconnected' },
+  }[state];
 
   return (
-    <div
-      className="flex items-center gap-1.5 rounded-xl border border-surface-border bg-surface px-2.5 py-2 text-xs"
-      role="status"
-    >
-      {wsStatus === 'reconnecting' ? (
-        <span className="flex items-center gap-1.5 text-warn">
-          <RefreshCw className="h-3 w-3 animate-spin" />
-          <span className="hidden font-medium sm:inline">Reconnecting</span>
-        </span>
-      ) : connected ? (
-        <span className="flex items-center gap-1.5 text-success">
-          <Wifi className="h-3 w-3" />
-          <span className="hidden font-medium sm:inline">{isDemo ? 'Demo' : 'Live'}</span>
-        </span>
-      ) : (
-        <span className="flex items-center gap-1.5 text-warn">
-          <WifiOff className="h-3 w-3" />
-          <span className="hidden font-medium sm:inline">Offline</span>
-        </span>
-      )}
-      {reconnectAttempt > 0 && (
+    <div className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs" role="status" title={meta.tip}>
+      <span className="relative flex size-2">
+        {state === 'live' && <span className="absolute inset-0 animate-ping rounded-full bg-success opacity-40 [animation-duration:2.4s]" />}
+        <span className={cn('relative size-2 rounded-full', meta.dot)} />
+      </span>
+      <span className={cn('hidden font-medium lg:inline', meta.text)}>{meta.label}</span>
+      {state !== 'live' && (
         <button
           type="button"
           onClick={retryWsNow}
-          className="ml-1 rounded-md border border-current/20 px-1.5 py-0.5 text-[10px] font-semibold transition-opacity hover:opacity-70 cursor-pointer"
+          className="ml-0.5 flex items-center gap-1 rounded-md border border-current/25 px-1.5 py-0.5 text-[10px] font-semibold transition-opacity hover:opacity-75"
           aria-label="Retry live telemetry connection"
         >
-          Retry
+          <RefreshCw className="size-2.5" /> Retry
         </button>
       )}
     </div>
@@ -60,195 +166,221 @@ function ConnectionStatus() {
 function ClockChip() {
   const now = useClock();
   return (
-    <div
-      className="hidden items-center gap-1.5 rounded-xl border border-surface-border bg-surface px-2.5 py-2 text-xs xl:flex"
-      aria-live="off"
-    >
-      <Clock className="h-3 w-3 text-text-muted" />
-      <span className="font-display font-semibold tabular leading-none text-text-primary">
-        {formatClock(now)}
-      </span>
-    </div>
+    <span className="hidden font-mono text-xs text-text-muted 2xl:inline" aria-live="off" title={now.toString()}>
+      {formatClock(now)}
+    </span>
   );
 }
 
-export function Topbar() {
+/* ── Time range ─────────────────────────────────────────────────────── */
+
+function TimeRangePicker() {
+  const { pathname } = useLocation();
+  const range = useTimeRange((s) => s.range);
+  const setRange = useTimeRange((s) => s.setRange);
+  if (!routeUsesTimeRange(pathname)) return null;
+
+  return (
+    <Segmented<HistoryRange>
+      label="Time range"
+      value={range}
+      onValueChange={setRange}
+      options={TIME_RANGES.map((r) => ({ value: r.value, label: r.label, title: r.long }))}
+      className="hidden sm:inline-flex"
+    />
+  );
+}
+
+/* ── Notifications ──────────────────────────────────────────────────── */
+
+function NotificationsPopover() {
   const navigate = useNavigate();
   const unread = useNotificationStore((s) => s.unread);
   const items = useNotificationStore((s) => s.items);
   const markAllRead = useNotificationStore((s) => s.markAllRead);
   const markRead = useNotificationStore((s) => s.markRead);
-  const panelOpen = useUiStore((s) => s.notificationPanelOpen);
-  const setPanelOpen = useUiStore((s) => s.setNotificationPanelOpen);
-  const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
-  const authStatus = useAuthStore((s) => s.status);
-  const authUser = useAuthStore((s) => s.user);
-  const logout = useAuthStore((s) => s.logout);
-
-  const [dispatchModalOpen, setDispatchModalOpen] = useState(false);
+  const open = useUiStore((s) => s.notificationPanelOpen);
+  const setOpen = useUiStore((s) => s.setNotificationPanelOpen);
 
   useNotifications(12);
 
-  const panelRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setCommandPaletteOpen(true);
-      }
-    }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [setCommandPaletteOpen]);
-
-  useEffect(() => {
-    function onClick(e: MouseEvent) {
-      if (panelRef.current && !panelRef.current.contains(e.target as Node)) setPanelOpen(false);
-    }
-    document.addEventListener('mousedown', onClick);
-    return () => document.removeEventListener('mousedown', onClick);
-  }, [setPanelOpen]);
-
   function openNotification(n: (typeof items)[number]) {
-    setPanelOpen(false);
+    setOpen(false);
     markRead([n.id]);
     endpoints.notifications.read([n.id]).catch(() => undefined);
     navigate(`/alerts?highlight=${encodeURIComponent(n.id)}`);
   }
 
   return (
-    <header className="relative z-20 flex h-16 shrink-0 items-center gap-2 border-b border-surface-border bg-base/70 px-3 backdrop-blur-xl sm:gap-3 sm:px-5">
-      {/* Prominent search */}
-      <button
-        onClick={() => setCommandPaletteOpen(true)}
-        className="group flex h-10 w-full max-w-xl min-w-0 items-center gap-3 rounded-xl border border-surface-border bg-surface px-3 text-sm text-text-muted transition-all hover:border-accent/40 hover:text-text-primary input-focus cursor-pointer"
-        aria-label="Search"
-      >
-        <Search className="h-4 w-4 shrink-0" />
-        <span className="min-w-0 flex-1 truncate text-left">Search servers, services, alerts…</span>
-        <kbd className="hidden shrink-0 rounded-md border border-surface-border bg-base px-1.5 py-0.5 text-[10px] font-semibold text-text-muted sm:inline">
-          ⌘K
-        </kbd>
-      </button>
-
-      <div className="ml-auto flex shrink-0 items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setDispatchModalOpen(true)}
-          className="hidden h-10 w-10 items-center justify-center rounded-xl border border-surface-border bg-surface text-text-secondary transition-all hover:border-accent/40 hover:text-accent cursor-pointer sm:flex"
-          aria-label="New Note or Issue"
-          title="New Note or Issue"
-        >
-          <Pencil className="h-4 w-4" />
-        </button>
-
-        <ConnectionStatus />
-        <ClockChip />
-
-        {/* Notifications */}
-        <div className="relative" ref={panelRef}>
-          <button
-            onClick={() => setPanelOpen(!panelOpen)}
-            className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-surface-border bg-surface text-text-secondary transition-colors hover:border-accent/40 hover:text-text-primary cursor-pointer"
-            aria-label={panelOpen ? 'Close notifications' : 'Open notifications'}
-            aria-expanded={panelOpen}
-          >
-            <Bell className="h-[18px] w-[18px]" />
+    <Popover open={open} onOpenChange={setOpen}>
+      <Tooltip content="Notifications">
+        <PopoverTrigger asChild>
+          <button type="button" className={ICON_BTN} aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}>
+            <Bell className="size-4" />
             {unread > 0 && (
-              <motion.span
-                initial={{ scale: 0 }}
-                animate={{ scale: 1 }}
-                className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-accent text-[10px] font-bold text-[#04120D]"
-              >
+              <span className="tabular absolute right-0.5 top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-accent px-1 text-[9px] font-bold text-on-accent">
                 {unread > 9 ? '9+' : unread}
-              </motion.span>
+              </span>
             )}
           </button>
-
-          <AnimatePresence>
-            {panelOpen && (
-              <motion.div
-                initial={{ opacity: 0, y: -8, scale: 0.98 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -8, scale: 0.98 }}
-                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                className="absolute right-0 top-12 w-[min(380px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-surface-border bg-surface-elevated shadow-card"
-              >
-                <div className="flex items-center justify-between border-b border-surface-border px-4 py-3">
-                  <span className="text-sm font-semibold text-text-primary">Notifications</span>
-                  <button
-                    onClick={() => {
-                      markAllRead();
-                      endpoints.notifications.readAll().catch(() => undefined);
-                    }}
-                    className="flex items-center gap-1 text-xs font-medium text-text-muted transition-colors hover:text-accent cursor-pointer"
-                  >
-                    Mark all read
-                  </button>
-                </div>
-                <div className="max-h-[min(380px,calc(100dvh-7rem))] overflow-y-auto">
-                  {items.length === 0 && (
-                    <div className="px-4 py-10 text-center text-sm text-text-muted">No notifications yet</div>
-                  )}
-                  {items.slice(0, 12).map((n) => (
-                    <button
-                      key={n.id}
-                      onClick={() => openNotification(n)}
-                      className={cn(
-                        'flex w-full items-start gap-3 border-b border-surface-border/60 px-4 py-3 text-left transition-colors hover:bg-overlay/[0.03] cursor-pointer',
-                        !n.read && 'bg-accent/[0.03]',
-                      )}
-                    >
-                      <span className={cn('mt-1.5 h-2 w-2 shrink-0 rounded-full', SEVERITY_META[n.severity].dot)} />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-[13px] font-semibold text-text-primary">{n.title}</span>
-                        </div>
-                        <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-text-secondary">{n.message}</p>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-
-        {/* Auth */}
-        {authStatus === 'anonymous' ? (
-          <Link
-            to="/settings?next=/settings"
-            className="flex items-center gap-2 rounded-xl border border-surface-border bg-surface px-3 py-2 text-sm font-medium text-text-secondary transition-colors hover:border-accent/40 hover:text-accent cursor-pointer"
+        </PopoverTrigger>
+      </Tooltip>
+      <PopoverContent className="w-[min(380px,calc(100vw-1.5rem))] overflow-hidden p-0">
+        <div className="flex h-10 items-center justify-between border-b border-surface-border px-3">
+          <span className="text-[13px] font-semibold text-text-primary">Notifications</span>
+          <button
+            type="button"
+            onClick={() => {
+              markAllRead();
+              endpoints.notifications.readAll().catch(() => undefined);
+            }}
+            className="text-xs font-medium text-text-muted transition-colors hover:text-text-primary"
           >
-            <LogIn className="h-4 w-4" />
-            <span className="hidden sm:inline">Sign in</span>
-          </Link>
-        ) : authStatus === 'authenticated' && authUser ? (
-          <div className="flex items-center gap-2">
-            <Link
-              to="/settings"
-              className="flex items-center gap-2 rounded-xl border border-surface-border bg-surface px-2.5 py-1.5 transition-colors hover:border-accent/40 cursor-pointer"
-            >
-              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent/15 text-[10px] font-bold text-accent">
-                {authUser.username.slice(0, 2).toUpperCase()}
-              </div>
-              <span className="hidden text-left text-xs font-semibold text-text-primary leading-tight md:block">
-                {authUser.username}
-              </span>
-            </Link>
+            Mark all read
+          </button>
+        </div>
+        <div className="max-h-[min(400px,calc(100dvh-8rem))] overflow-y-auto">
+          {items.length === 0 && <div className="px-4 py-10 text-center text-xs text-text-muted">You're all caught up.</div>}
+          {items.slice(0, 12).map((n) => (
             <button
-              onClick={() => {
-                void logout();
-                navigate('/');
-              }}
-              title="Sign out"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-surface-border bg-surface text-text-secondary transition-colors hover:border-crit/40 hover:text-crit cursor-pointer"
+              key={n.id}
+              type="button"
+              onClick={() => openNotification(n)}
+              className={cn(
+                'flex w-full items-start gap-2.5 border-b border-surface-border/60 px-3 py-2.5 text-left transition-colors last:border-b-0 hover:bg-surface-hover',
+                !n.read && 'bg-accent/[0.03]',
+              )}
             >
-              <LogOut className="h-4 w-4" />
+              <span className={cn('mt-1.5 size-1.5 shrink-0 rounded-full', SEVERITY_META[n.severity].dot)} />
+              <span className="min-w-0 flex-1">
+                <span className={cn('block truncate text-[13px]', n.read ? 'text-text-secondary' : 'font-medium text-text-primary')}>{n.title}</span>
+                <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-text-muted">{n.message}</span>
+              </span>
             </button>
-          </div>
-        ) : null}
+          ))}
+        </div>
+        <Link
+          to="/alerts"
+          onClick={() => setOpen(false)}
+          className="flex h-9 items-center justify-center border-t border-surface-border text-xs font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary"
+        >
+          View all alerts
+        </Link>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/* ── User menu ──────────────────────────────────────────────────────── */
+
+function UserMenu() {
+  const navigate = useNavigate();
+  const authStatus = useAuthStore((s) => s.status);
+  const user = useAuthStore((s) => s.user);
+  const logout = useAuthStore((s) => s.logout);
+  const { appearance, density, setAppearance, setDensity } = useTheme();
+  const setShortcutsOpen = useUiStore((s) => s.setShortcutsOpen);
+  const signedIn = authStatus === 'authenticated' && !!user;
+  const initials = signedIn ? user.username.slice(0, 2).toUpperCase() : null;
+
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <button
+          type="button"
+          aria-label="Account and preferences"
+          className="flex h-8 shrink-0 items-center gap-2 rounded-lg pl-1 pr-1 transition-colors hover:bg-surface-hover data-[state=open]:bg-surface-hover sm:pr-2"
+        >
+          <span
+            className={cn(
+              'flex size-6 items-center justify-center rounded-md text-[10px] font-bold',
+              signedIn ? 'bg-accent/15 text-accent' : 'bg-surface-active text-text-muted',
+            )}
+          >
+            {initials ?? <UserRound className="size-3.5" />}
+          </span>
+          <span className="hidden max-w-[120px] truncate text-xs font-medium text-text-secondary md:inline">
+            {signedIn ? user.username : 'Guest'}
+          </span>
+        </button>
+      </MenuTrigger>
+      <MenuContent className="w-60">
+        <div className="px-2 pb-2 pt-1.5">
+          <div className="truncate text-[13px] font-medium text-text-primary">{signedIn ? user.username : 'Guest'}</div>
+          <div className="text-xs text-text-muted">{signedIn ? user.role.replace('_', ' ').toLowerCase() : 'Read-only access'}</div>
+        </div>
+        <MenuSeparator />
+        <MenuLabel>Appearance</MenuLabel>
+        <MenuRadioGroup value={appearance} onValueChange={(v) => setAppearance(v as ThemeAppearance)}>
+          <MenuRadioItem value="dark"><Moon /> Dark</MenuRadioItem>
+          <MenuRadioItem value="light"><Sun /> Light</MenuRadioItem>
+        </MenuRadioGroup>
+        <MenuLabel>Density</MenuLabel>
+        <MenuRadioGroup value={density} onValueChange={(v) => setDensity(v as ThemeDensity)}>
+          <MenuRadioItem value="comfortable"><Rows3 /> Comfortable</MenuRadioItem>
+          <MenuRadioItem value="compact"><Rows3 /> Compact</MenuRadioItem>
+        </MenuRadioGroup>
+        <MenuSeparator />
+        <MenuItem icon={<Keyboard />} shortcut="?" onSelect={() => setShortcutsOpen(true)}>Keyboard shortcuts</MenuItem>
+        <MenuItem icon={<Settings />} shortcut="G S" onSelect={() => navigate('/settings')}>Settings</MenuItem>
+        <MenuSeparator />
+        {signedIn ? (
+          <MenuItem
+            icon={<LogOut />}
+            tone="danger"
+            onSelect={() => {
+              void logout();
+              navigate('/');
+            }}
+          >
+            Sign out
+          </MenuItem>
+        ) : (
+          <MenuItem icon={<LogIn />} onSelect={() => navigate('/settings?next=/settings')}>Sign in</MenuItem>
+        )}
+      </MenuContent>
+    </Menu>
+  );
+}
+
+/* ── Topbar ─────────────────────────────────────────────────────────── */
+
+export function Topbar() {
+  const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
+  const [dispatchModalOpen, setDispatchModalOpen] = useState(false);
+
+  return (
+    <header className="relative z-20 flex h-12 shrink-0 items-center gap-2 border-b border-surface-border bg-base/85 px-3 backdrop-blur-md sm:gap-3 sm:px-4">
+      <BrandMark variant="core" className="h-6 w-6 lg:hidden" />
+      <Breadcrumb />
+
+      <button
+        type="button"
+        onClick={() => setCommandPaletteOpen(true)}
+        className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-surface-border bg-surface-input px-2.5 text-[13px] text-text-muted transition-colors hover:border-text-faint hover:text-text-secondary md:mx-auto md:max-w-[420px]"
+        aria-label="Search or jump to"
+      >
+        <Search className="size-3.5 shrink-0" />
+        <span className="min-w-0 flex-1 truncate text-left">Search or jump to…</span>
+        <span className="hidden shrink-0 gap-0.5 sm:flex">
+          <Kbd>{MOD_KEY}</Kbd>
+          <Kbd>K</Kbd>
+        </span>
+      </button>
+
+      <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+        <TimeRangePicker />
+        <DemoChip />
+        <ConnectionStatus />
+        <ClockChip />
+        <div className="mx-1 hidden h-5 w-px bg-surface-border sm:block" aria-hidden="true" />
+        <Tooltip content="New note or issue">
+          <button type="button" onClick={() => setDispatchModalOpen(true)} className={cn(ICON_BTN, 'hidden sm:flex')} aria-label="New note or issue">
+            <Pencil className="size-4" />
+          </button>
+        </Tooltip>
+        <NotificationsPopover />
+        <UserMenu />
       </div>
 
       <DispatchModal open={dispatchModalOpen} onOpenChange={setDispatchModalOpen} />

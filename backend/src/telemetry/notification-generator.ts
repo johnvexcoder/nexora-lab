@@ -98,7 +98,7 @@ export class NotificationGenerator {
       // High temperature — every ~10 minutes
       if (snap.tempC > 70 && now - (this.lastTempWarnAt[snap.serverId] ?? 0) > 10 * MIN) {
         this.lastTempWarnAt[snap.serverId] = now;
-        out.push(this.fromTemplate('Temperature high', snap.serverId, now, {
+        out.push(this.fromTemplate('Temperature warning', snap.serverId, now, {
           '{temp}': String(Math.round(snap.tempC)),
           '{server}': snap.serverId,
         }));
@@ -158,6 +158,7 @@ export class NotificationGenerator {
           '{rate}': `${randomInt(Math.random, 5, 60)}x`,
           '{country}': pick(Math.random, ['RU', 'CN', 'NL', 'US', 'BR']),
           '{dir}': pick(Math.random, ['inbound', 'outbound']),
+          '{temp}': String(randomInt(Math.random, 72, 86)),
         }),
       );
     }

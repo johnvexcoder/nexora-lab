@@ -113,7 +113,7 @@ export function Toggle({
       >
         <span
           className={cn(
-            'inline-block h-[18px] w-[18px] transform rounded-full shadow transition-transform',
+            'inline-block h-[18px] w-[18px] transform rounded-full shadow-sm transition-transform',
             checked ? 'translate-x-[22px] bg-accent' : 'translate-x-[3px] bg-text-muted',
           )}
         />

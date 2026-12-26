@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'motion/react';
 import { AlertTriangle, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/utils';
@@ -100,7 +100,7 @@ export function Modal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.15 }}
-          className="fixed inset-0 z-50 overflow-y-auto bg-black/70 px-4 py-4 backdrop-blur-sm sm:py-6"
+          className="fixed inset-0 z-50 overflow-y-auto bg-black/70 px-4 py-4 backdrop-blur-xs sm:py-6"
           onClick={() => {
             if (!busy) onClose();
           }}
@@ -118,7 +118,7 @@ export function Modal({
               exit={{ opacity: 0, scale: 0.96, y: 12 }}
               transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
               className={cn(
-                'my-auto w-full overflow-hidden rounded-2xl border border-surface-border bg-surface-elevated shadow-card outline-none',
+                'my-auto w-full overflow-hidden rounded-2xl border border-surface-border bg-surface-elevated shadow-card outline-hidden',
                 SIZES[size],
                 className,
               )}
@@ -140,7 +140,7 @@ export function Modal({
                   type="button"
                   onClick={onClose}
                   disabled={busy}
-                  className="flex min-h-12 min-w-12 h-12 w-12 shrink-0 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-overlay/5 hover:text-text-primary disabled:opacity-50 cursor-pointer focus:outline-none focus:ring-2 focus:ring-accent/50"
+                  className="flex min-h-12 min-w-12 h-12 w-12 shrink-0 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-overlay/5 hover:text-text-primary disabled:opacity-50 cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-accent/50"
                   aria-label="Close modal"
                 >
                   <X className="h-4 w-4" />

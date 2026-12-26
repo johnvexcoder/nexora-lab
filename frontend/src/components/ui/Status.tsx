@@ -4,7 +4,7 @@ import type { Severity } from '@/types';
 export function StatusDot({
   status,
   className,
-  pulse = true,
+  pulse,
 }: {
   status: string;
   className?: string;
@@ -16,10 +16,13 @@ export function StatusDot({
         : status === 'offline' ? 'bg-crit'
           : 'bg-text-muted';
 
+  // Steady dots read calmer; only problems pulse unless a caller opts in.
+  const shouldPulse = pulse ?? (status === 'offline' || status === 'degraded');
+
   return (
     <span className={cn('relative flex h-2.5 w-2.5', className)}>
-      {pulse && (
-        <span className={cn('absolute inline-flex h-full w-full rounded-full opacity-60 animate-ping', color)} />
+      {shouldPulse && (
+        <span className={cn('absolute inline-flex h-full w-full rounded-full opacity-60 animate-ping [animation-duration:2s]', color)} />
       )}
       <span className={cn('relative inline-flex h-2.5 w-2.5 rounded-full', color)} />
     </span>

@@ -121,7 +121,7 @@ function HostCard({
       onPointerLeave={onRelationshipClose}
       onFocus={(event) => onRelationshipOpen(event.currentTarget.getBoundingClientRect())}
       onBlur={onRelationshipClose}
-      className="group relative flex w-56 flex-col gap-2.5 rounded-2xl border border-surface-border/60 bg-surface-elevated/90 p-3 text-left shadow-card backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+      className="group relative flex w-56 flex-col gap-2.5 rounded-2xl border border-surface-border/60 bg-surface-elevated/90 p-3 text-left shadow-card backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-accent/40 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50"
       aria-label={`${displayName}, ${platform}, ${meta.label}${server?.spec.ip ? `, ${server.spec.ip}` : ''}`}
       aria-describedby={`rel-${node.id}`}
     >

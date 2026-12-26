@@ -21,3 +21,9 @@ data/
 *.tsbuildinfo
 docs/
 CONVERSATION.md
+
+# AI tooling files: never committed
+.claude/
+CLAUDE.md
+AGENTS.md
+AGENT.md

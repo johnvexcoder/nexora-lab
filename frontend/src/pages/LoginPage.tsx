@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { KeyRound, Loader2, Lock, Mail, ShieldCheck, User } from 'lucide-react';
 import { useAuthStore } from '@/store/auth';
 import { endpoints } from '@/api/endpoints';

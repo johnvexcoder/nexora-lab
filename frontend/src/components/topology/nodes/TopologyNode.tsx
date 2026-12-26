@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion, useReducedMotion } from 'motion/react';
 import { Bell } from 'lucide-react';
 import type { InfraKind, InfraMetrics, InfraStatus } from '@/lib/infrastructure';
 import { INFRA_ICON_COMPONENTS } from '@/lib/icons';
@@ -163,7 +163,7 @@ export function TopologyNode({
       onPointerDown={(e) => e.stopPropagation()}
       className={cn(
         'group flex cursor-pointer items-center gap-2 rounded-xl border bg-surface-elevated/90 px-2.5 py-1.5 text-left shadow-lg backdrop-blur-md transition-all duration-200 select-none',
-        'outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:ring-offset-2 focus-visible:ring-offset-base',
+        'outline-hidden focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:ring-offset-2 focus-visible:ring-offset-base',
         selected || hovered
           ? '-translate-y-0.5 border-accent ring-2 ring-accent/30'
           : 'border-surface-border hover:border-surface-border/80 hover:bg-surface-input',

@@ -3,9 +3,9 @@ import { DashboardPanel } from './DashboardPanel';
 import type { FleetResources } from '@/lib/fleet';
 
 const RING_COLORS = {
-  cpu: '#22D3EE',
-  ram: '#0EA5E9',
-  storage: '#7C3AED',
+  cpu: 'rgb(var(--series-1))',
+  ram: 'rgb(var(--series-2))',
+  storage: 'rgb(var(--series-4))',
 };
 
 function ResourceRing({
@@ -29,30 +29,29 @@ function ResourceRing({
     <div className="flex flex-col items-center gap-1.5">
       <div className="relative inline-flex items-center justify-center" style={{ width: size, height: size }}>
         <svg width={size} height={size} className="-rotate-90" aria-hidden="true">
-          <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="var(--surface-border)" strokeWidth={stroke} />
+          <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="rgb(var(--surface-active))" strokeWidth={stroke} />
           <circle
             cx={size / 2}
             cy={size / 2}
             r={radius}
             fill="none"
-            stroke={known ? color : 'var(--text-muted)'}
+            stroke={known ? color : 'rgb(var(--text-faint))'}
             strokeWidth={stroke}
             strokeLinecap="round"
             pathLength={100}
             strokeDasharray="100 100"
             strokeDashoffset={(offset / circumference) * 100}
-            style={known ? { filter: `drop-shadow(0 0 6px ${color}66)` } : undefined}
           />
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center">
           {known ? (
-            <span className="font-display text-xl font-bold tabular text-text-primary">{Math.round(clamped)}<span className="text-[11px] font-normal text-text-muted">%</span></span>
+            <span className="tabular text-lg font-semibold tracking-tight text-text-primary">{Math.round(clamped)}<span className="text-[11px] font-normal text-text-muted">%</span></span>
           ) : (
-            <span className="font-display text-xl font-bold tabular text-text-muted">—</span>
+            <span className="tabular text-lg font-semibold text-text-muted">—</span>
           )}
         </div>
       </div>
-      <span className="text-[10px] font-semibold uppercase tracking-widest text-text-muted">{label}</span>
+      <span className="eyebrow">{label}</span>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion, useReducedMotion } from 'motion/react';
 import { Link } from 'react-router-dom';
 import {
   ArrowUpRight,
@@ -137,7 +137,7 @@ export function NodeInspector({
         animate={{ opacity: 1, x: 0 }}
         exit={prefersReduced ? { opacity: 0 } : { opacity: 0, x: 14 }}
         transition={transition}
-        className="fixed z-40 flex max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-surface-border bg-surface-elevated/95 shadow-card outline-none backdrop-blur-md"
+        className="fixed z-40 flex max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-surface-border bg-surface-elevated/95 shadow-card outline-hidden backdrop-blur-md"
         style={{ left, top, width: DESKTOP_WIDTH, maxHeight }}
       >
         <div className="flex items-center justify-between gap-2 border-b border-surface-border/70 py-2 pl-3.5 pr-2">
@@ -147,7 +147,7 @@ export function NodeInspector({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-overlay/5 hover:text-text-primary cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-overlay/5 hover:text-text-primary cursor-pointer focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50"
             aria-label="Close node details"
           >
             <X className="h-4 w-4" />
@@ -164,7 +164,7 @@ export function NodeInspector({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={prefersReduced ? { duration: 0 } : { duration: 0.2 }}
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs"
       onClick={onClose}
     >
       <motion.div
@@ -177,7 +177,7 @@ export function NodeInspector({
         animate={{ y: 0 }}
         exit={{ y: '100%' }}
         transition={transition}
-        className="absolute inset-x-0 bottom-0 rounded-t-2xl border border-b-0 border-surface-border bg-surface-elevated pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-card outline-none"
+        className="absolute inset-x-0 bottom-0 rounded-t-2xl border border-b-0 border-surface-border bg-surface-elevated pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-card outline-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div
@@ -191,7 +191,7 @@ export function NodeInspector({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-overlay/5 hover:text-text-primary cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-overlay/5 hover:text-text-primary cursor-pointer focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50"
             aria-label="Close node details"
           >
             <X className="h-4 w-4" />

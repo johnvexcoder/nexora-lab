@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { Server, Boxes, Workflow, ArrowRight } from 'lucide-react';
 import { useAuthStore } from '@/store/auth';
 import { useClock } from '@/hooks/useClock';

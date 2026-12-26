@@ -1,107 +1,129 @@
 import { NavLink } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import {
-  LayoutDashboard,
-  Server,
-  BellRing,
-  Network,
-  Settings,
-} from 'lucide-react';
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { BrandMark } from '@/components/branding/BrandMark';
+import { Kbd, Tooltip } from '@/components/ui/primitives';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { NAV_GROUPS, type NavItem } from '@/lib/navigation';
 import { cn } from '@/lib/utils';
 import { useNotificationStore } from '@/store/notifications';
+import { useUiStore } from '@/store/ui';
 
-const NAV_ITEMS = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/servers', label: 'Servers', icon: Server, end: false },
-  { to: '/alerts', label: 'Alerts', icon: BellRing, end: false },
-  { to: '/network', label: 'Network', icon: Network, end: false },
-];
-
-const BOTTOM_ITEMS = [{ to: '/settings', label: 'Settings', icon: Settings, end: false }];
-
-function RailIcon({
-  to,
-  label,
-  icon: Icon,
-  end,
-}: {
-  to: string;
-  label: string;
-  icon: typeof LayoutDashboard;
-  end: boolean;
-}) {
-  return (
-    <NavLink to={to} end={end} className="group relative block w-full" title={label} aria-label={label}>
+function SidebarLink({ item, collapsed, count }: { item: NavItem; collapsed: boolean; count?: number }) {
+  const Icon = item.icon;
+  const link = (
+    <NavLink
+      to={item.to}
+      end={item.end}
+      aria-label={collapsed ? item.label : undefined}
+      className={({ isActive }) =>
+        cn(
+          'group relative flex h-8 items-center gap-2.5 rounded-lg text-[13px] font-medium transition-colors',
+          collapsed ? 'w-8 justify-center' : 'px-2',
+          isActive
+            ? 'bg-surface-active text-text-primary'
+            : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary',
+        )
+      }
+    >
       {({ isActive }) => (
-        <motion.div
-          whileHover={{ scale: 1.05 }}
-          className={cn(
-            'relative flex h-11 w-full items-center justify-center rounded-xl transition-colors',
-            isActive
-              ? 'bg-accent/12 text-accent'
-              : 'text-text-secondary hover:text-text-primary hover:bg-overlay/5',
-          )}
-        >
+        <>
           {isActive && (
-            <motion.span
-              layoutId="rail-active"
-              className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-full bg-accent shadow-glow"
-              transition={{ type: 'spring', stiffness: 400, damping: 32 }}
+            <span
+              aria-hidden="true"
+              className={cn('absolute top-1/2 h-4 w-[2px] -translate-y-1/2 rounded-full bg-accent', collapsed ? '-left-3' : '-left-3')}
             />
           )}
-          <Icon className="h-[18px] w-[18px] shrink-0" strokeWidth={isActive ? 2.2 : 1.8} />
-        </motion.div>
+          <Icon className={cn('size-4 shrink-0', isActive ? 'text-accent' : 'text-text-muted group-hover:text-text-secondary')} strokeWidth={1.9} />
+          {!collapsed && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
+          {!!count && count > 0 && (
+            <span
+              className={cn(
+                'tabular rounded-md bg-accent/15 font-semibold text-accent',
+                collapsed ? 'absolute -right-1 -top-1 h-4 min-w-4 px-1 text-[9px] leading-4' : 'h-[18px] min-w-[18px] px-1 text-center text-[10px] leading-[18px]',
+              )}
+            >
+              {count > 99 ? '99+' : count}
+            </span>
+          )}
+        </>
       )}
     </NavLink>
+  );
+
+  if (!collapsed) return link;
+  return (
+    <Tooltip content={item.label} shortcut={['G', item.chord.toUpperCase()]} side="right">
+      {link}
+    </Tooltip>
   );
 }
 
 /**
- * Integrated full-height left navigation rail. Sits flush against the app edge
- * (not a floating centered capsule) so it reads as part of the dashboard shell.
- * Logo at top, primary navigation in the middle, account/settings at the bottom.
+ * Mission Control sidebar: labelled, grouped navigation that collapses to an
+ * icon rail (`[` or the footer button). Desktop only; phones use BottomNav.
  */
 export function Sidebar() {
   const isDesktop = useMediaQuery('(min-width: 1024px)');
   const unread = useNotificationStore((s) => s.unread);
+  const collapsed = useUiStore((s) => s.sidebarCollapsed);
+  const toggleSidebar = useUiStore((s) => s.toggleSidebar);
 
   if (!isDesktop) return null;
 
   return (
     <aside
       aria-label="Main navigation"
-      className="hidden h-full w-16 shrink-0 flex-col items-center border-r border-surface-border bg-surface/40 backdrop-blur-xl lg:flex"
+      className={cn(
+        'hidden h-full shrink-0 flex-col border-r border-surface-border bg-base-soft transition-[width] duration-200 ease-out-quint lg:flex',
+        collapsed ? 'w-14' : 'w-[220px]',
+      )}
     >
-      <div className="flex h-16 w-full shrink-0 items-center justify-center border-b border-surface-border/60">
-        <BrandMark variant="core" className="h-8 w-8" />
+      <div className={cn('flex h-12 shrink-0 items-center gap-2.5 border-b border-surface-border', collapsed ? 'justify-center' : 'px-4')}>
+        <BrandMark variant="core" className="h-6 w-6" />
+        {!collapsed && (
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <span className="text-[14px] font-semibold tracking-[-0.01em] text-text-primary">Nexora</span>
+            <span className="text-[12px] font-medium text-text-muted">Lab</span>
+          </div>
+        )}
       </div>
 
-      <nav className="flex flex-col items-center gap-1.5 py-4">
-        {NAV_ITEMS.map((item) => (
-          <RailIcon key={item.to} {...item} />
+      <nav className={cn('flex flex-1 flex-col gap-5 overflow-y-auto py-4', collapsed ? 'items-center px-3' : 'px-3')}>
+        {NAV_GROUPS.map((group) => (
+          <div key={group.label} className="flex flex-col gap-0.5">
+            {collapsed ? (
+              <div className="mx-auto mb-1 h-px w-5 bg-surface-border first:hidden" aria-hidden="true" />
+            ) : (
+              <div className="eyebrow mb-1 px-2">{group.label}</div>
+            )}
+            {group.items.map((item) => (
+              <SidebarLink key={item.to} item={item} collapsed={collapsed} count={item.to === '/alerts' ? unread : undefined} />
+            ))}
+          </div>
         ))}
       </nav>
 
-      <div className="mt-auto flex w-full flex-col items-center gap-1.5 border-t border-surface-border/60 py-4">
-        {BOTTOM_ITEMS.map((item) => (
-          <RailIcon key={item.to} {...item} />
-        ))}
-        <div
-          className="mt-1 flex h-1.5 w-1.5 rounded-full bg-accent shadow-glow"
-          title="Live telemetry"
-          aria-hidden="true"
-        />
+      <div className={cn('flex shrink-0 items-center border-t border-surface-border py-2', collapsed ? 'justify-center' : 'px-3')}>
+        <Tooltip content={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} shortcut={['[']} side="right">
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className={cn(
+              'flex h-8 items-center gap-2.5 rounded-lg text-[13px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-primary',
+              collapsed ? 'w-8 justify-center' : 'w-full px-2',
+            )}
+          >
+            {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+            {!collapsed && (
+              <>
+                <span className="flex-1 text-left">Collapse</span>
+                <Kbd>[</Kbd>
+              </>
+            )}
+          </button>
+        </Tooltip>
       </div>
-
-      {unread > 0 && (
-        <motion.span
-          className="absolute right-1 top-[4.25rem] h-2 w-2 rounded-full bg-accent shadow-glow"
-          initial={{ scale: 0 }}
-          animate={{ scale: 1 }}
-        />
-      )}
     </aside>
   );
 }

@@ -1,4 +1,4 @@
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { Activity, ExternalLink } from 'lucide-react';
 import { Card, CardHeader } from '@/components/ui/Card';
 import { useQuery } from '@tanstack/react-query';

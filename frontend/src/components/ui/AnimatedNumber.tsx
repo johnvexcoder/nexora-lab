@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { motion, animate, useMotionValue, useTransform } from 'framer-motion';
+import { motion, animate, useMotionValue, useTransform } from 'motion/react';
 import { cn } from '@/lib/utils';
 
 interface AnimatedNumberProps {

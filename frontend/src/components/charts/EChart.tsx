@@ -2,21 +2,16 @@ import { useEffect, useRef } from 'react';
 import * as echarts from 'echarts';
 import type { EChartsOption } from 'echarts';
 
-const CORE_THEME = {
-  textStyle: { color: '#A3A3A3', fontFamily: 'Inter, sans-serif' },
-  axisLine: { lineStyle: { color: '#2A2A2A' } },
-  splitLine: { lineStyle: { color: 'rgba(255,255,255,0.05)' } },
-  axisLabel: { color: '#6B6B6B', fontSize: 11 },
-};
+const FONT_FAMILY = "'Inter Variable', ui-sans-serif, system-ui, sans-serif";
 
 export function chartOption(series: EChartsOption['series'], extra: Partial<EChartsOption> = {}): EChartsOption {
   return {
     backgroundColor: 'transparent',
-    animationDuration: 700,
-    animationDurationUpdate: 500,
+    animationDuration: 400,
+    animationDurationUpdate: 300,
     animationEasing: 'cubicOut',
     animationEasingUpdate: 'cubicOut',
-    textStyle: CORE_THEME.textStyle,
+    textStyle: { fontFamily: FONT_FAMILY },
     ...extra,
     series,
   };

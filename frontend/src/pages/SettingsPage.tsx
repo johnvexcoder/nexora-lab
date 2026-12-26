@@ -1,5 +1,6 @@
+import { useSearchParams } from 'react-router-dom';
 import { useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   Archive,
@@ -64,7 +65,11 @@ export default function SettingsPage() {
   const modes = useAuthStore((s) => s.modes);
   const logout = useAuthStore((s) => s.logout);
   const has = useAuthStore((s) => s.has);
-  const [tab, setTab] = useState<TabId>('account');
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab');
+  const [tab, setTab] = useState<TabId>(() =>
+    TABS.some((t) => t.id === requestedTab) ? (requestedTab as TabId) : 'account',
+  );
 
   useEffect(() => {
     if (user?.mustChangePassword) setTab('account');
@@ -170,7 +175,7 @@ export default function SettingsPage() {
               onClick={() => setTab(t.id)}
               disabled={mustChange && t.id !== 'account'}
               className={cn(
-                'relative flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-40',
+                'relative flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-40',
                 active ? 'text-accent' : 'text-text-muted hover:text-text-secondary',
               )}
             >

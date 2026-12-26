@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'motion/react';
 import { useNavigate } from 'react-router-dom';
 import { BellRing, CheckCircle2, AlertTriangle, XCircle, Info, X } from 'lucide-react';
 import { useNotificationStore } from '@/store/notifications';

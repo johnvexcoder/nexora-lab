@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { Activity, BellRing, CheckCheck, Filter, RefreshCw, ShieldAlert } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { useNotifications } from '@/hooks/useNotifications';
@@ -94,7 +94,7 @@ export default function AlertsPage() {
             )}
           </p>
         </div>
-        <div className="flex gap-2"><button type="button" onClick={() => void refetch()} disabled={isFetching} className="flex min-h-11 items-center gap-2 rounded-xl border border-surface-border px-3 text-sm font-semibold text-text-secondary hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"><RefreshCw className={cn('h-4 w-4', isFetching && 'animate-spin')} /> Refresh</button><button type="button" onClick={handleMarkAll} disabled={unread === 0} className="flex min-h-11 items-center gap-2 rounded-xl border border-surface-border px-4 text-sm font-semibold text-text-secondary transition-colors hover:border-accent/40 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-40"><CheckCheck className="h-4 w-4" /> Mark all read</button></div>
+        <div className="flex gap-2"><button type="button" onClick={() => void refetch()} disabled={isFetching} className="flex min-h-11 items-center gap-2 rounded-xl border border-surface-border px-3 text-sm font-semibold text-text-secondary hover:text-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"><RefreshCw className={cn('h-4 w-4', isFetching && 'animate-spin')} /> Refresh</button><button type="button" onClick={handleMarkAll} disabled={unread === 0} className="flex min-h-11 items-center gap-2 rounded-xl border border-surface-border px-4 text-sm font-semibold text-text-secondary transition-colors hover:border-accent/40 hover:text-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-40"><CheckCheck className="h-4 w-4" /> Mark all read</button></div>
       </div>
 
       <section className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Alert summary">
@@ -156,7 +156,7 @@ export default function AlertsPage() {
               transition={{ duration: 0.3, delay: Math.min(i * 0.02, 0.4) }}
               onClick={() => handleMarkRead(n)}
               className={cn(
-                'card flex w-full cursor-pointer items-start gap-4 p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+                'card flex w-full cursor-pointer items-start gap-4 p-4 text-left transition-all focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent',
                 !n.read && 'border-accent/25',
                 n.read ? 'opacity-70' : 'opacity-100',
                 flashId === n.id &&

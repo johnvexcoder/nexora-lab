@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { cn } from '@/lib/utils';
 
 interface ProgressRingProps {
@@ -14,9 +14,9 @@ interface ProgressRingProps {
 }
 
 export function toneColor(value: number): string {
-  if (value >= 85) return '#EF4444';
-  if (value >= 70) return '#F59E0B';
-  return '#34D399';
+  if (value >= 85) return 'rgb(var(--crit))';
+  if (value >= 70) return 'rgb(var(--warn))';
+  return 'rgb(var(--accent))';
 }
 
 /**
@@ -24,10 +24,9 @@ export function toneColor(value: number): string {
  * light green ("all good"), degrading through amber to red as health drops.
  */
 export function healthColor(value: number): string {
-  if (value >= 95) return '#4ADE80';
-  if (value >= 80) return '#34D399';
-  if (value >= 60) return '#F59E0B';
-  return '#EF4444';
+  if (value >= 80) return 'rgb(var(--success))';
+  if (value >= 60) return 'rgb(var(--warn))';
+  return 'rgb(var(--crit))';
 }
 
 export function ProgressRing({
@@ -35,7 +34,7 @@ export function ProgressRing({
   size = 132,
   stroke = 8,
   color,
-  trackColor = 'var(--surface-border)',
+  trackColor = 'rgb(var(--surface-border))',
   label,
   sublabel,
   className,
@@ -95,11 +94,10 @@ export function ProgressRing({
           pathLength={100}
           strokeDasharray="100 100"
           strokeDashoffset={offset / circumference * 100}
-          style={{ filter: `drop-shadow(0 0 6px ${resolvedColor}66)` }}
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="font-display text-2xl font-bold tabular" style={{ color: resolvedColor }}>
+        <span className="tabular text-2xl font-semibold tracking-tight text-text-primary">
           {Math.round(display)}
         </span>
         {label && <span className="text-[11px] font-medium uppercase tracking-wider text-text-secondary mt-1">{label}</span>}
@@ -126,7 +124,7 @@ export function ProgressBar({
   return (
     <div className={cn('w-full', className)}>
       <div
-        className="w-full overflow-hidden rounded-full bg-surface-border/40"
+        className="w-full overflow-hidden rounded-full bg-surface-active"
         style={{ height }}
         role="progressbar"
         aria-valuenow={Math.round(value)}
@@ -134,8 +132,8 @@ export function ProgressBar({
         aria-valuemax={100}
       >
         <motion.div
-          className="h-full rounded-full transition-shadow"
-          style={{ backgroundColor: resolvedColor, boxShadow: `inset 0 0 6px ${resolvedColor}33, 0 0 12px ${resolvedColor}44` }}
+          className="h-full rounded-full"
+          style={{ backgroundColor: resolvedColor }}
           initial={false}
           animate={{ width: `${Math.min(100, Math.max(0, value))}%` }}
           transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}

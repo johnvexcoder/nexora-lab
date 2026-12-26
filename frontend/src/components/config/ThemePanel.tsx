@@ -1,16 +1,17 @@
-import { Moon, Sun, Check, Palette } from 'lucide-react';
+import { Moon, Sun, Check, Palette, Rows3 } from 'lucide-react';
 import { useTheme, ACCENTS, ACCENT_HEX, ACCENT_LABEL } from '@/store/theme';
-import type { ThemeAccent, ThemeAppearance } from '@/store/theme';
+import type { ThemeAccent, ThemeAppearance, ThemeDensity } from '@/store/theme';
+import { Segmented } from '@/components/ui/primitives';
 import { Section } from './shared';
 import { cn } from '@/lib/utils';
 
 const APPEARANCES: Array<{ id: ThemeAppearance; label: string; description: string; icon: typeof Sun }> = [
-  { id: 'dark', label: 'Dark', description: 'Default NOC look', icon: Moon },
+  { id: 'dark', label: 'Dark', description: 'Graphite, the default', icon: Moon },
   { id: 'light', label: 'Light', description: 'Bright, high contrast', icon: Sun },
 ];
 
 export function ThemePanel() {
-  const { appearance, accent, setAppearance, setAccent } = useTheme();
+  const { appearance, accent, density, setAppearance, setAccent, setDensity } = useTheme();
 
   return (
     <div className="flex flex-col gap-4">
@@ -37,7 +38,7 @@ export function ThemePanel() {
                 <div
                   className={cn(
                     'flex h-9 w-9 items-center justify-center rounded-xl transition-colors',
-                    active ? 'bg-accent text-white' : 'bg-overlay/5 text-text-muted',
+                    active ? 'bg-accent text-on-accent' : 'bg-overlay/5 text-text-muted',
                   )}
                 >
                   <Icon className="h-4 w-4" />
@@ -51,6 +52,22 @@ export function ThemePanel() {
             );
           })}
         </div>
+      </Section>
+
+      <Section
+        title="Density"
+        subtitle="Compact fits more rows and panels on screen"
+        icon={<Rows3 className="h-4 w-4" />}
+      >
+        <Segmented<ThemeDensity>
+          label="Density"
+          value={density}
+          onValueChange={setDensity}
+          options={[
+            { value: 'comfortable', label: 'Comfortable' },
+            { value: 'compact', label: 'Compact' },
+          ]}
+        />
       </Section>
 
       <Section
@@ -74,7 +91,7 @@ export function ThemePanel() {
                   className="flex h-8 w-8 items-center justify-center rounded-full transition-transform"
                   style={{ backgroundColor: ACCENT_HEX[a] }}
                 >
-                  {active && <Check className="h-4 w-4 text-white" />}
+                  {active && <Check className="h-4 w-4 text-black/80" />}
                 </span>
                 <span className={cn('text-xs font-medium', active ? 'text-accent' : 'text-text-secondary')}>
                   {ACCENT_LABEL[a]}

@@ -1,0 +1,51 @@
+import { BellRing, LayoutDashboard, Network, Server, Settings, type LucideIcon } from 'lucide-react';
+
+export interface NavItem {
+  to: string;
+  label: string;
+  icon: LucideIcon;
+  /** Second key of the `g <key>` navigation chord. */
+  chord: string;
+  end?: boolean;
+  /** Short line shown in the command palette. */
+  hint: string;
+}
+
+export interface NavGroup {
+  label: string;
+  items: NavItem[];
+}
+
+/** Single source of truth for the sidebar, bottom nav, ⌘K and shortcuts. */
+export const NAV_GROUPS: NavGroup[] = [
+  {
+    label: 'Monitor',
+    items: [
+      { to: '/', label: 'Overview', icon: LayoutDashboard, chord: 'o', end: true, hint: 'Fleet health at a glance' },
+      { to: '/servers', label: 'Fleet', icon: Server, chord: 'f', hint: 'Hosts, hypervisors, VMs and containers' },
+      { to: '/network', label: 'Topology', icon: Network, chord: 't', hint: 'Live network map' },
+    ],
+  },
+  {
+    label: 'Respond',
+    items: [{ to: '/alerts', label: 'Alerts', icon: BellRing, chord: 'a', hint: 'Notifications and incidents' }],
+  },
+  {
+    label: 'Configure',
+    items: [{ to: '/settings', label: 'Settings', icon: Settings, chord: 's', hint: 'Agents, users, integrations, backups' }],
+  },
+];
+
+export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
+
+/** Page title for the topbar breadcrumb. */
+export function sectionFor(pathname: string): NavItem | undefined {
+  return [...NAV_ITEMS]
+    .sort((a, b) => b.to.length - a.to.length)
+    .find((item) => (item.end ? pathname === item.to : pathname === item.to || pathname.startsWith(`${item.to}/`)));
+}
+
+/** Routes whose content reads the global time range. */
+export function routeUsesTimeRange(pathname: string): boolean {
+  return /^\/servers\/[^/]+$/.test(pathname);
+}

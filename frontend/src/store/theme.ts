@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 export type ThemeAppearance = 'dark' | 'light';
+export type ThemeDensity = 'comfortable' | 'compact';
 export type ThemeAccent = 'green' | 'purple' | 'blue' | 'orange' | 'red' | 'pink' | 'cyan';
 
 export const ACCENTS: ThemeAccent[] = ['green', 'purple', 'blue', 'orange', 'red', 'pink', 'cyan'];
@@ -28,55 +29,65 @@ export const ACCENT_LABEL: Record<ThemeAccent, string> = {
 const STORAGE_KEY = 'nexora-theme';
 const LEGACY_STORAGE_KEY = 'homelab-theme';
 
-interface ThemeState {
+interface ThemePrefs {
   appearance: ThemeAppearance;
   accent: ThemeAccent;
-  setAppearance: (appearance: ThemeAppearance) => void;
-  setAccent: (accent: ThemeAccent) => void;
+  density: ThemeDensity;
 }
 
-function loadInitial(): { appearance: ThemeAppearance; accent: ThemeAccent } {
-  const fallback = { appearance: 'dark' as ThemeAppearance, accent: 'green' as ThemeAccent };
+interface ThemeState extends ThemePrefs {
+  setAppearance: (appearance: ThemeAppearance) => void;
+  setAccent: (accent: ThemeAccent) => void;
+  setDensity: (density: ThemeDensity) => void;
+}
+
+function loadInitial(): ThemePrefs {
+  const fallback: ThemePrefs = { appearance: 'dark', accent: 'green', density: 'comfortable' };
   try {
     const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<{ appearance: ThemeAppearance; accent: ThemeAccent }>;
+    const parsed = JSON.parse(raw) as Partial<ThemePrefs>;
     return {
       appearance: parsed.appearance === 'light' ? 'light' : 'dark',
       accent: ACCENTS.includes(parsed.accent as ThemeAccent) ? (parsed.accent as ThemeAccent) : 'green',
+      density: parsed.density === 'compact' ? 'compact' : 'comfortable',
     };
   } catch {
     return fallback;
   }
 }
 
-function applyTheme(appearance: ThemeAppearance, accent: ThemeAccent): void {
+function applyTheme({ appearance, accent, density }: ThemePrefs): void {
   const root = document.documentElement;
   root.dataset.theme = appearance;
   root.dataset.accent = accent;
+  root.dataset.density = density;
+  root.classList.toggle('dark', appearance === 'dark');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', appearance === 'dark' ? '#090A0C' : '#F6F6F7');
 }
 
 export function initTheme(): void {
-  const initial = loadInitial();
-  applyTheme(initial.appearance, initial.accent);
+  applyTheme(loadInitial());
 }
 
-export const useTheme = create<ThemeState>((set) => {
+export const useTheme = create<ThemeState>((set, get) => {
   const initial = loadInitial();
-  applyTheme(initial.appearance, initial.accent);
+  applyTheme(initial);
+
+  function update(patch: Partial<ThemePrefs>) {
+    const { appearance, accent, density } = get();
+    const prefs: ThemePrefs = { appearance, accent, density, ...patch };
+    // Apply to the DOM first: subscribers (e.g. canvas chart themes) read the
+    // CSS variables during the re-render that set() triggers.
+    applyTheme(prefs);
+    set(patch);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+  }
 
   return {
-    appearance: initial.appearance,
-    accent: initial.accent,
-    setAppearance: (appearance) => {
-      set({ appearance });
-      applyTheme(appearance, useTheme.getState().accent);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ appearance, accent: useTheme.getState().accent }));
-    },
-    setAccent: (accent) => {
-      set({ accent });
-      applyTheme(useTheme.getState().appearance, accent);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ appearance: useTheme.getState().appearance, accent }));
-    },
+    ...initial,
+    setAppearance: (appearance) => update({ appearance }),
+    setAccent: (accent) => update({ accent }),
+    setDensity: (density) => update({ density }),
   };
 });

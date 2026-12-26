@@ -32,8 +32,8 @@ export function WorkloadPanelContent() {
 
   const bars = useMemo(
     () => [
-      { icon: Cpu, label: 'CPU', value: cpuPct, unit: '%', series: cpuSeries, color: 'var(--info)' },
-      { icon: MemoryStick, label: 'RAM', value: ramPct, unit: '%', series: ramSeries, color: 'var(--accent)' },
+      { icon: Cpu, label: 'CPU', value: cpuPct, unit: '%', series: cpuSeries, color: 'rgb(var(--info))' },
+      { icon: MemoryStick, label: 'RAM', value: ramPct, unit: '%', series: ramSeries, color: 'rgb(var(--accent))' },
     ],
     [cpuPct, ramPct, cpuSeries, ramSeries],
   );
@@ -101,7 +101,7 @@ export function WorkloadPanelContent() {
       {netSeries.length >= 2 && (
         <div className="flex items-center gap-2 rounded-xl border border-surface-border/60 bg-surface-elevated/60 px-2.5 py-1.5">
           <span className="text-[10px] uppercase tracking-widest text-text-muted">Traffic</span>
-          <Sparkline data={netSeries} width={100} height={20} color="var(--accent)" />
+          <Sparkline data={netSeries} width={100} height={20} color="rgb(var(--accent))" />
         </div>
       )}
     </div>

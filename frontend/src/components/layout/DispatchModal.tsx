@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence } from 'motion/react';
 import { X, Send, StickyNote, AlertTriangle, User, Users, Check } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { endpoints } from '@/api/endpoints';
@@ -125,7 +125,7 @@ export function DispatchModal({ open, onOpenChange }: DispatchModalProps) {
                     className={cn(
                       'flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider transition-all cursor-pointer',
                       tab === 'note'
-                        ? 'bg-accent text-white shadow-sm'
+                        ? 'bg-accent text-on-accent shadow-xs'
                         : 'text-text-muted hover:text-text-primary hover:bg-surface-elevated',
                     )}
                   >
@@ -137,7 +137,7 @@ export function DispatchModal({ open, onOpenChange }: DispatchModalProps) {
                     className={cn(
                       'flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider transition-all cursor-pointer',
                       tab === 'issue'
-                        ? 'bg-warn text-white shadow-sm'
+                        ? 'bg-warn text-black/85 shadow-xs'
                         : 'text-text-muted hover:text-text-primary hover:bg-surface-elevated',
                     )}
                   >
@@ -182,7 +182,7 @@ export function DispatchModal({ open, onOpenChange }: DispatchModalProps) {
                     <select
                       value={selectedUser}
                       onChange={(e) => setSelectedUser(e.target.value)}
-                      className="w-full rounded-xl border border-surface-border bg-surface-input px-3 py-2 text-xs font-semibold text-text-primary outline-none focus:border-accent focus:ring-1 focus:ring-accent/40 cursor-pointer"
+                      className="w-full rounded-xl border border-surface-border bg-surface-input px-3 py-2 text-xs font-semibold text-text-primary outline-hidden focus:border-accent focus:ring-1 focus:ring-accent/40 cursor-pointer"
                     >
                       <option value="All" className="bg-surface-elevated text-text-primary">All Users</option>
                       {availableUsers.map((u) => (
@@ -217,7 +217,7 @@ export function DispatchModal({ open, onOpenChange }: DispatchModalProps) {
                         placeholder="Brief title of the issue..."
                         value={title}
                         onChange={(e) => setTitle(e.target.value)}
-                        className="w-full rounded-xl border border-surface-border bg-surface-input px-3 py-2 text-xs text-text-primary placeholder:text-text-muted/40 outline-none focus:border-warn focus:ring-1 focus:ring-warn/40"
+                        className="w-full rounded-xl border border-surface-border bg-surface-input px-3 py-2 text-xs text-text-primary placeholder:text-text-muted/40 outline-hidden focus:border-warn focus:ring-1 focus:ring-warn/40"
                       />
                     </div>
 
@@ -230,7 +230,7 @@ export function DispatchModal({ open, onOpenChange }: DispatchModalProps) {
                         value={severity}
                         onChange={(e) => setSeverity(e.target.value as any)}
                         className={cn(
-                          'w-full rounded-xl border px-3 py-2 text-xs font-bold uppercase tracking-wider outline-none cursor-pointer',
+                          'w-full rounded-xl border px-3 py-2 text-xs font-bold uppercase tracking-wider outline-hidden cursor-pointer',
                           severity === 'critical'
                             ? 'border-crit/50 bg-crit/15 text-crit focus:border-crit'
                             : severity === 'warning'
@@ -260,7 +260,7 @@ export function DispatchModal({ open, onOpenChange }: DispatchModalProps) {
                     }
                     value={content}
                     onChange={(e) => setContent(e.target.value)}
-                    className="w-full resize-none rounded-xl border border-surface-border bg-surface-input p-3.5 text-xs sm:text-sm text-text-primary placeholder:text-text-muted/40 outline-none focus:border-accent focus:ring-1 focus:ring-accent/40"
+                    className="w-full resize-none rounded-xl border border-surface-border bg-surface-input p-3.5 text-xs sm:text-sm text-text-primary placeholder:text-text-muted/40 outline-hidden focus:border-accent focus:ring-1 focus:ring-accent/40"
                   />
                 </div>
               </div>
@@ -285,10 +285,10 @@ export function DispatchModal({ open, onOpenChange }: DispatchModalProps) {
                     disabled={!content.trim() || mutation.isPending}
                     onClick={() => mutation.mutate()}
                     className={cn(
-                      'flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-bold text-white shadow-lg transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
+                      'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50',
                       tab === 'note'
-                        ? 'bg-accent hover:bg-accent/90 shadow-accent/20'
-                        : 'bg-warn hover:bg-warn/90 shadow-warn/20',
+                        ? 'bg-accent text-on-accent hover:bg-accent-hover'
+                        : 'bg-warn text-black/85 hover:bg-warn/90',
                     )}
                   >
                     {mutation.isPending ? 'Sending…' : tab === 'note' ? 'Send Note' : 'Send Issue'}

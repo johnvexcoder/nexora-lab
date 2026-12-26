@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import {
   WifiOff, X,
   Plus, Minus, Maximize2, RefreshCw,
@@ -735,7 +735,7 @@ export function TopologyCanvas({
               <button
                 type="button"
                 onClick={() => setSelectedLink(null)}
-                className="min-h-9 min-w-9 rounded-lg p-2 text-text-muted transition-colors hover:bg-surface-elevated hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                className="min-h-9 min-w-9 rounded-lg p-2 text-text-muted transition-colors hover:bg-surface-elevated hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
                 aria-label="Close details"
               >
                 <X className="h-4 w-4" />
@@ -759,7 +759,7 @@ export function TopologyCanvas({
           <button
             type="button"
             onClick={zoomIn}
-            className="flex h-10 w-10 items-center justify-center rounded-lg border border-surface-border bg-surface-elevated/90 text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="flex h-10 w-10 items-center justify-center rounded-lg border border-surface-border bg-surface-elevated/90 text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
             aria-label="Zoom in"
           >
             <Plus className="h-4 w-4" />
@@ -767,7 +767,7 @@ export function TopologyCanvas({
           <button
             type="button"
             onClick={zoomOut}
-            className="flex h-10 w-10 items-center justify-center rounded-lg border border-surface-border bg-surface-elevated/90 text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="flex h-10 w-10 items-center justify-center rounded-lg border border-surface-border bg-surface-elevated/90 text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
             aria-label="Zoom out"
           >
             <Minus className="h-4 w-4" />
@@ -775,7 +775,7 @@ export function TopologyCanvas({
           <button
             type="button"
             onClick={fitToView}
-            className="flex h-10 w-10 items-center justify-center rounded-lg border border-surface-border bg-surface-elevated/90 text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="flex h-10 w-10 items-center justify-center rounded-lg border border-surface-border bg-surface-elevated/90 text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
             aria-label="Fit to view"
           >
             <Maximize2 className="h-4 w-4" />

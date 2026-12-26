@@ -1,9 +1,10 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import path from 'node:path';
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
@@ -32,7 +33,8 @@ export default defineConfig({
       output: {
         manualChunks: {
           echarts: ['echarts'],
-          motion: ['framer-motion'],
+          motion: ['motion'],
+          ui: ['radix-ui', 'cmdk'],
           react: ['react', 'react-dom', 'react-router-dom'],
         },
       },

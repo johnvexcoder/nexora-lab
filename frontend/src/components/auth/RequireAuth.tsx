@@ -35,8 +35,8 @@ export function RequireAuth({
   if (status === 'anonymous') {
     return (
       <div className="relative">
-        <div className="pointer-events-none select-none blur-sm">{children}</div>
-        <div className="fixed inset-0 z-40 bg-base/60 backdrop-blur-sm" />
+        <div className="pointer-events-none select-none blur-xs">{children}</div>
+        <div className="fixed inset-0 z-40 bg-base/60 backdrop-blur-xs" />
         <LoginModal />
       </div>
     );

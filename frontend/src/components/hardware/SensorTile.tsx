@@ -1,4 +1,4 @@
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { MinusCircle } from 'lucide-react';
 import type { SensorReading } from '@/types';
 import { SENSOR_REGISTRY, sensorTone, SENSOR_TONE_COLOR, formatSensorValue } from '@/lib/sensors';

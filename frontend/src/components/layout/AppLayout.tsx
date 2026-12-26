@@ -4,9 +4,13 @@ import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
 import { RecoveryBanner } from './RecoveryBanner';
 import { BottomNav } from './BottomNav';
+import { ShortcutsDialog } from './ShortcutsDialog';
 import { CommandPalette } from '@/components/search/CommandPalette';
 import { NotificationToasts } from '@/components/notifications/NotificationToasts';
+import { TooltipProvider } from '@/components/ui/primitives';
+import { useGlobalShortcuts } from '@/hooks/useGlobalShortcuts';
 import { useAuthStore } from '@/store/auth';
+import { useTimeRangeUrlSync } from '@/store/timeRange';
 
 /**
  * Application shell: a fixed full-height icon navigation rail on the left with
@@ -20,13 +24,17 @@ export function AppLayout() {
   const location = useLocation();
   const isDashboard = location.pathname === '/';
 
+  useGlobalShortcuts();
+  useTimeRangeUrlSync();
+
   useEffect(() => {
     if (status === 'loading') void bootstrap();
   }, [status, bootstrap]);
 
   return (
+    <TooltipProvider delayDuration={350} skipDelayDuration={150}>
     <div className="flex h-dvh min-h-0 w-full overflow-hidden">
-      <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-surface focus:px-4 focus:py-2 focus:text-text-primary focus:ring-2 focus:ring-accent">Skip to main content</a>
+      <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-surface-elevated focus:px-4 focus:py-2 focus:text-text-primary focus:ring-2 focus:ring-accent">Skip to main content</a>
 
       {/* Integrated left navigation rail (desktop/tablet) */}
       <Sidebar />
@@ -58,7 +66,9 @@ export function AppLayout() {
       <BottomNav />
 
       <CommandPalette />
+      <ShortcutsDialog />
       <NotificationToasts />
     </div>
+    </TooltipProvider>
   );
 }

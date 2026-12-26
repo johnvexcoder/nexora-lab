@@ -1,4 +1,4 @@
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { useClock } from '@/hooks/useClock';
 import { useAuthStore } from '@/store/auth';
 import { formatClock, formatDate } from '@/lib/utils';

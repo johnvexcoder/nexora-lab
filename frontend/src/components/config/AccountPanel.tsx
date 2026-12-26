@@ -601,7 +601,7 @@ export function AccountPanel() {
                 <div className="mb-2 text-xs font-semibold text-warn">Recovery codes — save these somewhere safe</div>
                 <div className="grid grid-cols-2 gap-1 font-mono text-[11px] text-text-secondary sm:grid-cols-3">
                   {setupCodes.map((code) => (
-                    <div key={code} className="rounded bg-overlay/5 px-2 py-1">{code}</div>
+                    <div key={code} className="rounded-sm bg-overlay/5 px-2 py-1">{code}</div>
                   ))}
                 </div>
               </div>

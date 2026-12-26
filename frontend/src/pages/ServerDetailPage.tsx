@@ -13,6 +13,7 @@ import { classifyEntity, entityBadges, iconKeyFor, parentDisplayName } from '@/l
 import { INFRA_ICON_COMPONENTS } from '@/lib/icons';
 import { cn, formatBytes, formatUptime, pct } from '@/lib/utils';
 import type { HistoryRange, MetricKey, Notification } from '@/types';
+import { useTimeRange } from '@/store/timeRange';
 
 const METRICS: Array<{ key: MetricKey; label: string }> = [
   { key: 'cpu', label: 'CPU' }, { key: 'ram', label: 'Memory' }, { key: 'disk', label: 'Storage' },
@@ -29,7 +30,8 @@ export default function ServerDetailPage() {
   const { services, isLoading: servicesLoading } = useServerServices(server);
   const { events, refetch: refetchEvents, isLoading: eventsLoading } = useServerEvents(id);
   const [metric, setMetric] = useState<MetricKey>('cpu');
-  const [range, setRange] = useState<HistoryRange>('1h');
+  const range = useTimeRange((s) => s.range);
+  const setRange = useTimeRange((s) => s.setRange);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -54,7 +56,7 @@ export default function ServerDetailPage() {
   return (
     <main className="mx-auto flex w-full max-w-[1500px] flex-col gap-4 pb-8" aria-labelledby="server-title">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Link to="/servers" className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm text-text-muted transition hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+        <Link to="/servers" className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm text-text-muted transition hover:bg-surface-hover hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent">
           <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Fleet
         </Link>
         <div className="flex items-center gap-2" aria-live="polite">
@@ -125,7 +127,7 @@ export default function ServerDetailPage() {
         </section>
 
         <section className="rounded-2xl border border-surface-border bg-surface/90 p-4 sm:p-5" aria-labelledby="activity-title">
-          <div className="mb-4 flex items-center justify-between"><div><h2 id="activity-title" className="font-semibold text-text-primary">Recent events</h2><p className="text-xs text-text-muted">Alerts associated with this server</p></div><button type="button" onClick={() => void refetchEvents()} className="rounded-lg p-2 text-text-muted hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-label="Refresh server events"><RefreshCw className="h-4 w-4" /></button></div>
+          <div className="mb-4 flex items-center justify-between"><div><h2 id="activity-title" className="font-semibold text-text-primary">Recent events</h2><p className="text-xs text-text-muted">Alerts associated with this server</p></div><button type="button" onClick={() => void refetchEvents()} className="rounded-lg p-2 text-text-muted hover:bg-surface-hover hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent" aria-label="Refresh server events"><RefreshCw className="h-4 w-4" /></button></div>
           {eventsLoading ? <Skeleton className="h-28" /> : events.length ? <ul className="space-y-2">{events.slice(0, 8).map((event) => <EventItem key={event.id} event={event} />)}</ul> : <Empty copy="No recent events are associated with this server." />}
         </section>
       </div>
@@ -146,7 +148,7 @@ function MessageState({ title, body }: { title: string; body: string }) { return
 function Meta({ icon: Icon, label, value, mono }: { icon: typeof Server; label: string; value: string; mono?: boolean }) { return <div className="flex items-center gap-1.5"><Icon className="h-3.5 w-3.5" aria-hidden="true" /><dt className="sr-only">{label}</dt><dd className={mono ? 'font-mono' : ''}>{value}</dd></div>; }
 function Summary({ label, value }: { label: string; value: string }) { return <div className="min-w-28 rounded-xl border border-surface-border bg-surface-elevated/60 p-3"><dt className="text-[10px] uppercase tracking-wider text-text-muted">{label}</dt><dd className="mt-1 truncate text-sm font-semibold text-text-primary">{value}</dd></div>; }
 function Resource({ icon: Icon, label, value, detail, percent }: { icon: typeof Cpu; label: string; value: string; detail: string; percent?: number }) { const safe = Math.max(0, Math.min(100, percent ?? 0)); return <article className="rounded-xl border border-surface-border bg-surface/90 p-4"><div className="flex items-center gap-2 text-xs text-text-muted"><Icon className="h-4 w-4 text-accent" aria-hidden="true" />{label}</div><p className="mt-2 text-xl font-bold tabular-nums text-text-primary">{value}</p><p className="mt-1 truncate text-[11px] text-text-muted">{detail}</p>{percent !== undefined && <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-elevated" aria-label={`${label} ${safe.toFixed(0)} percent`} role="progressbar" aria-valuenow={safe} aria-valuemin={0} aria-valuemax={100}><span className="block h-full rounded-full bg-accent" style={{ width: `${safe}%` }} /></div>}</article>; }
-function Toggle({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) { return <button type="button" aria-pressed={active} onClick={onClick} className={cn('min-h-9 rounded-lg px-2.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent', active ? 'bg-accent/15 text-accent' : 'text-text-muted hover:bg-surface-hover hover:text-text-primary')}>{children}</button>; }
+function Toggle({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) { return <button type="button" aria-pressed={active} onClick={onClick} className={cn('min-h-9 rounded-lg px-2.5 text-xs font-semibold transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent', active ? 'bg-accent/15 text-accent' : 'text-text-muted hover:bg-surface-hover hover:text-text-primary')}>{children}</button>; }
 function Empty({ copy }: { copy: string }) { return <div className="flex min-h-28 items-center justify-center rounded-xl border border-dashed border-surface-border px-5 text-center text-sm text-text-muted">{copy}</div>; }
 function EventItem({ event }: { event: Notification }) { const tone = event.severity === 'critical' ? 'crit' : event.severity === 'warning' ? 'warn' : event.severity === 'success' ? 'success' : 'info'; return <li className="rounded-xl border border-surface-border bg-surface-elevated/50 p-3"><div className="flex items-start justify-between gap-3"><p className="text-sm font-medium text-text-primary">{event.title}</p><Badge tone={tone}>{event.severity}</Badge></div><p className="mt-1 line-clamp-2 text-xs text-text-muted">{event.message}</p><time className="mt-2 block text-[10px] text-text-muted" dateTime={new Date(event.timestamp).toISOString()}>{new Date(event.timestamp).toLocaleString()}</time></li>; }
 function Throughput({ icon: Icon, label, value }: { icon: typeof ArrowDown; label: string; value: number }) { return <article className="flex items-center gap-3 rounded-xl border border-surface-border bg-surface/90 p-4"><span className="rounded-lg bg-info/10 p-2 text-info"><Icon className="h-4 w-4" aria-hidden="true" /></span><div><p className="text-xs text-text-muted">{label} throughput</p><p className="text-lg font-bold tabular-nums text-text-primary">{value.toFixed(1)} <span className="text-xs font-normal text-text-muted">Mb/s</span></p></div></article>; }

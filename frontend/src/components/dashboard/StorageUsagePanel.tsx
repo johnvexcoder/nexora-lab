@@ -44,7 +44,6 @@ export function StorageUsagePanel({ resources }: { resources: FleetResources }) 
               style={{
                 width: `${Math.min(100, Math.max(0, pctVal))}%`,
                 backgroundColor: toneColor(pctVal),
-                boxShadow: `0 0 12px ${toneColor(pctVal)}55`,
               }}
             />
           </div>

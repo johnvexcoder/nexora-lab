@@ -4,7 +4,7 @@ import { useDockerHosts } from '@/hooks/useQueries';
 import { DashboardPanel } from './DashboardPanel';
 import { cn } from '@/lib/utils';
 
-const RUN_COLOR = '#22C55E';
+const RUN_COLOR = 'rgb(var(--success))';
 
 export function RunningServicesPanel() {
   const { profiles, isLoading } = useDockerHosts();
@@ -59,7 +59,7 @@ export function RunningServicesPanel() {
                   className={cn(
                     'inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider',
                   )}
-                  style={{ backgroundColor: `${RUN_COLOR}1a`, color: RUN_COLOR }}
+                  style={{ backgroundColor: 'rgb(var(--success) / 0.1)', color: RUN_COLOR }}
                 >
                   <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: RUN_COLOR }} aria-hidden="true" />
                   Running

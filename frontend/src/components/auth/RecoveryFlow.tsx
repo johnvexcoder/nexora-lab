@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { ArrowLeft, CheckCircle2, KeyRound, Loader2, Mail, MessageCircleQuestion, ShieldCheck, User } from 'lucide-react';
 import { endpoints } from '@/api/endpoints';
 import { ApiError } from '@/api/client';

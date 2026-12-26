@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'motion/react';
 import { ShieldCheck, X, ArrowDown, ArrowUp } from 'lucide-react';
 import { useTelemetry } from '@/hooks/useTelemetry';
 import { useQuickStats, useStatsHistory } from '@/hooks/useQueries';
@@ -58,7 +58,7 @@ export function HealthScore() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="flex min-h-36 sm:min-h-44 items-center justify-center outline-none cursor-pointer transition-transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-accent/50 rounded-lg"
+        className="flex min-h-36 sm:min-h-44 items-center justify-center outline-hidden cursor-pointer transition-transform hover:scale-105 focus:outline-hidden focus:ring-2 focus:ring-accent/50 rounded-lg"
         title="Click for details"
         aria-label="Infrastructure health breakdown - click for details"
       >
@@ -77,7 +77,7 @@ export function HealthScore() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 overflow-y-auto bg-black/70 px-4 py-4 backdrop-blur-sm"
+            className="fixed inset-0 z-50 overflow-y-auto bg-black/70 px-4 py-4 backdrop-blur-xs"
             onClick={() => setOpen(false)}
           >
             <motion.div

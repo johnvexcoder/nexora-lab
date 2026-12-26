@@ -1,98 +1,225 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/jetbrains-mono';
+
+/*
+  Nexora "Mission Control" design system.
+
+  Raw channels (`--base`, `--accent`, ...) live on :root and switch with
+  [data-theme], [data-accent] and [data-density] on <html>. The @theme block
+  below maps them to Tailwind colors, so `bg-surface`, `text-text-primary`,
+  `border-surface-border`, `bg-accent/12` keep working everywhere.
+*/
+
+@theme inline {
+  /* Neutrals */
+  --color-base: rgb(var(--base));
+  --color-base-elevated: rgb(var(--base-elevated));
+  --color-base-soft: rgb(var(--base-soft));
+  --color-surface: rgb(var(--surface));
+  --color-surface-hover: rgb(var(--surface-hover));
+  --color-surface-active: rgb(var(--surface-active));
+  --color-surface-border: rgb(var(--surface-border));
+  --color-surface-input: rgb(var(--surface-input));
+  --color-surface-elevated: rgb(var(--surface-elevated));
+  --color-overlay: rgb(var(--overlay));
+
+  /* Text */
+  --color-text-primary: rgb(var(--text-primary));
+  --color-text-secondary: rgb(var(--text-secondary));
+  --color-text-muted: rgb(var(--text-muted));
+  --color-text-faint: rgb(var(--text-faint));
+  --color-on-accent: rgb(var(--on-accent));
+
+  /* Accent */
+  --color-accent: rgb(var(--accent));
+  --color-accent-soft: rgb(var(--accent) / 0.12);
+  --color-accent-hover: rgb(var(--accent-hover));
+  --color-accent-border: rgb(var(--accent) / 0.28);
+
+  /* Status: only for status, never decoration */
+  --color-success: rgb(var(--success));
+  --color-success-soft: rgb(var(--success) / 0.12);
+  --color-warn: rgb(var(--warn));
+  --color-warn-soft: rgb(var(--warn) / 0.12);
+  --color-crit: rgb(var(--crit));
+  --color-crit-soft: rgb(var(--crit) / 0.12);
+  --color-info: rgb(var(--info));
+  --color-info-soft: rgb(var(--info) / 0.12);
+
+  /* Data-visualisation series (categorical, colour-blind aware order) */
+  --color-series-1: rgb(var(--series-1));
+  --color-series-2: rgb(var(--series-2));
+  --color-series-3: rgb(var(--series-3));
+  --color-series-4: rgb(var(--series-4));
+  --color-series-5: rgb(var(--series-5));
+
+  /* Legacy brand palette (topology + branding) */
+  --color-brand-bg: rgb(var(--base));
+  --color-brand-surface: rgb(var(--surface));
+  --color-brand-elevated: rgb(var(--surface-elevated));
+  --color-brand-border: rgb(var(--surface-border));
+  --color-brand-cyan: rgb(var(--brand-cyan));
+  --color-brand-infra-blue: rgb(var(--info));
+  --color-brand-electric-blue: rgb(var(--brand-electric-blue));
+  --color-brand-violet: rgb(var(--brand-violet));
+
+  /* Type */
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+
+  /* Density: every spacing utility derives from this, see [data-density] */
+  --spacing: var(--density-spacing);
+
+  /* Shape: tight, engineered radii */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 5px;
+  --radius-lg: 6px;
+  --radius-xl: 8px;
+  --radius-2xl: 10px;
+  --radius-3xl: 12px;
+  --radius-card: 10px;
+
+  /* Elevation: hairlines first, shadow only for floating layers */
+  --shadow-card: 0 1px 0 0 rgb(0 0 0 / 0.18);
+  --shadow-card-hover: 0 1px 0 0 rgb(0 0 0 / 0.18), 0 0 0 1px rgb(var(--accent) / 0.14);
+  --shadow-popover: 0 0 0 1px rgb(var(--surface-border)), 0 12px 32px -8px rgb(0 0 0 / 0.55), 0 4px 12px -4px rgb(0 0 0 / 0.4);
+  --shadow-glow: 0 0 0 1px rgb(var(--accent) / 0.18);
+  --shadow-glow-warn: 0 0 0 1px rgb(var(--warn) / 0.2);
+  --shadow-glow-crit: 0 0 0 1px rgb(var(--crit) / 0.2);
+
+  /* Motion */
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-pulse-line: pulse-line 1.4s linear infinite;
+  --animate-shimmer: shimmer 2s linear infinite;
+  --animate-float: float 6s ease-in-out infinite;
+  --animate-fade-in: fade-in 0.24s var(--ease-out-quint) both;
+  --animate-glow-pulse: glow-pulse 2.4s ease-in-out infinite;
+
+  @keyframes pulse-line {
+    0% { stroke-dashoffset: 24; }
+    100% { stroke-dashoffset: 0; }
+  }
+  @keyframes shimmer {
+    0% { background-position: -200% 0; }
+    100% { background-position: 200% 0; }
+  }
+  @keyframes float {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-3px); }
+  }
+  @keyframes fade-in {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes glow-pulse {
+    0%, 100% { opacity: 0.5; }
+    50% { opacity: 1; }
+  }
+}
 
 @layer base {
   :root {
     color-scheme: dark;
+    --density-spacing: 0.25rem;
 
-    /* Nexora design system — dark theme (default) */
-    --base: 6 10 18; /* background #060A12 */
-    --base-elevated: 17 24 39; /* elevated #111827 */
-    --base-soft: 11 17 32; /* surface #0B1120 */
-    --surface: 11 17 32; /* surface #0B1120 */
-    --surface-hover: 17 24 39; /* elevated #111827 */
-    --surface-active: 30 41 59; /* border #1E293B */
-    --surface-border: 30 41 59; /* border #1E293B */
-    --surface-input: 5 9 16; /* recessed input well */
-    --surface-elevated: 17 24 39; /* elevated #111827 */
+    /* Graphite neutrals, dark (default) */
+    --base: 9 10 12;            /* #090A0C canvas */
+    --base-soft: 12 13 15;      /* #0C0D0F */
+    --base-elevated: 17 18 21;  /* #111215 */
+    --surface: 15 16 19;        /* #0F1013 panels */
+    --surface-hover: 22 23 27;  /* #16171B */
+    --surface-active: 29 31 36; /* #1D1F24 */
+    --surface-border: 36 38 43; /* #24262B hairline */
+    --surface-input: 11 12 14;  /* #0B0C0E recessed well */
+    --surface-elevated: 20 21 25; /* #141519 popovers */
     --overlay: 255 255 255;
 
-    --text-primary: 248 250 252; /* #F8FAFC */
-    --text-secondary: 148 163 184; /* #94A3B8 */
-    --text-muted: 100 116 139; /* unknown/offline #64748B */
+    --text-primary: 236 237 240;   /* #ECEDF0 */
+    --text-secondary: 160 164 172; /* #A0A4AC */
+    --text-muted: 110 115 124;     /* #6E737C */
+    --text-faint: 74 78 86;        /* #4A4E56 */
 
-    --warn: 245 158 11; /* warning #F59E0B */
-    --crit: 239 68 68; /* critical #EF4444 */
-    --info: 14 165 233; /* infrastructure blue #0EA5E9 */
-    --success: 34 197 94; /* healthy #22C55E */
+    --success: 74 222 128; /* #4ADE80 */
+    --warn: 245 165 36;    /* #F5A524 */
+    --crit: 244 75 68;     /* #F44B44 */
+    --info: 92 156 255;    /* #5C9CFF */
 
-    /* Nexora brand palette */
-    --brand-bg: 6 10 18;
-    --brand-surface: 11 17 32;
-    --brand-elevated: 17 24 39;
-    --brand-border: 30 41 59;
-    --brand-cyan: 34 211 238; /* #22D3EE */
-    --brand-infra-blue: 14 165 233; /* #0EA5E9 */
-    --brand-electric-blue: 37 99 235; /* #2563EB */
-    --brand-violet: 124 58 237; /* #7C3AED */
+    --series-1: 52 211 153;
+    --series-2: 92 156 255;
+    --series-3: 245 165 36;
+    --series-4: 192 132 252;
+    --series-5: 244 114 182;
+
+    --brand-cyan: 34 211 238;
+    --brand-electric-blue: 37 99 235;
+    --brand-violet: 124 58 237;
   }
 
   [data-theme='light'] {
     color-scheme: light;
 
-    --base: 243 244 246;
-    --base-elevated: 247 248 250;
-    --base-soft: 238 239 242;
+    --base: 246 246 247;
+    --base-soft: 241 241 243;
+    --base-elevated: 250 250 251;
     --surface: 255 255 255;
-    --surface-hover: 247 248 250;
-    --surface-active: 240 241 244;
-    --surface-border: 226 229 234;
-    --surface-input: 250 250 252;
+    --surface-hover: 246 246 248;
+    --surface-active: 238 239 241;
+    --surface-border: 226 227 231;
+    --surface-input: 250 250 251;
     --surface-elevated: 255 255 255;
     --overlay: 0 0 0;
 
-    --text-primary: 23 24 28;
-    --text-secondary: 82 88 100;
-    --text-muted: 120 126 139;
+    --text-primary: 17 18 21;
+    --text-secondary: 77 81 90;
+    --text-muted: 117 121 130;
+    --text-faint: 160 164 172;
+
+    --success: 22 163 74;
+    --warn: 202 128 4;
+    --crit: 220 38 38;
+    --info: 37 99 235;
   }
 
-  /* Accent palette — Green is the default and the visual benchmark */
+  [data-density='compact'] {
+    --density-spacing: 0.2125rem;
+  }
+
+  /* Accent palette: emerald is the Nexora default */
   [data-accent='green'],
   :root:not([data-accent]) {
     --accent: 52 211 153;
-    --accent-hex: #34D399;
-    --accent-hover: 74 222 155;
+    --accent-hover: 110 231 183;
+    --on-accent: 4 18 13;
   }
-  [data-accent='purple'] {
-    --accent: 167 139 250;
-    --accent-hex: #A78BFA;
-    --accent-hover: 196 181 253;
-  }
-  [data-accent='blue'] {
-    --accent: 59 130 246;
-    --accent-hex: #3B82F6;
-    --accent-hover: 96 165 250;
-  }
-  [data-accent='orange'] {
-    --accent: 249 115 22;
-    --accent-hex: #F97316;
-    --accent-hover: 251 146 60;
-  }
-  [data-accent='red'] {
-    --accent: 239 68 68;
-    --accent-hex: #EF4444;
-    --accent-hover: 248 113 113;
-  }
-  [data-accent='pink'] {
-    --accent: 236 72 153;
-    --accent-hex: #EC4899;
-    --accent-hover: 244 114 182;
-  }
-  [data-accent='cyan'] {
-    --accent: 34 211 238;
-    --accent-hex: #22D3EE;
-    --accent-hover: 56 225 246;
+  [data-accent='purple'] { --accent: 167 139 250; --accent-hover: 196 181 253; --on-accent: 18 10 38; }
+  [data-accent='blue'] { --accent: 92 156 255; --accent-hover: 147 190 255; --on-accent: 6 14 32; }
+  [data-accent='orange'] { --accent: 251 146 60; --accent-hover: 253 186 116; --on-accent: 32 14 2; }
+  [data-accent='red'] { --accent: 248 113 113; --accent-hover: 252 165 165; --on-accent: 36 6 6; }
+  [data-accent='pink'] { --accent: 244 114 182; --accent-hover: 249 168 212; --on-accent: 36 6 22; }
+  [data-accent='cyan'] { --accent: 34 211 238; --accent-hover: 103 232 249; --on-accent: 2 22 28; }
+
+  /* Light theme needs deeper accents for AA contrast on white */
+  [data-theme='light'][data-accent='green'],
+  [data-theme='light']:not([data-accent]) { --accent: 5 150 105; --accent-hover: 4 120 87; --on-accent: 255 255 255; }
+  [data-theme='light'][data-accent='purple'] { --accent: 124 58 237; --accent-hover: 109 40 217; --on-accent: 255 255 255; }
+  [data-theme='light'][data-accent='blue'] { --accent: 37 99 235; --accent-hover: 29 78 216; --on-accent: 255 255 255; }
+  [data-theme='light'][data-accent='orange'] { --accent: 234 88 12; --accent-hover: 194 65 12; --on-accent: 255 255 255; }
+  [data-theme='light'][data-accent='red'] { --accent: 220 38 38; --accent-hover: 185 28 28; --on-accent: 255 255 255; }
+  [data-theme='light'][data-accent='pink'] { --accent: 219 39 119; --accent-hover: 190 24 93; --on-accent: 255 255 255; }
+  [data-theme='light'][data-accent='cyan'] { --accent: 8 145 178; --accent-hover: 14 116 144; --on-accent: 255 255 255; }
+
+  /* Tailwind v4 defaults borders to currentColor; keep v3-style hairlines */
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-surface-border, currentColor);
   }
 
   html,
@@ -101,15 +228,23 @@
     height: 100%;
   }
 
+  html {
+    scrollbar-gutter: stable;
+    -webkit-text-size-adjust: 100%;
+  }
+
   body {
-    @apply bg-base text-text-primary font-sans antialiased overflow-x-hidden;
-    background-image:
-      radial-gradient(1200px 600px at 80% -10%, rgb(var(--accent) / 0.05), transparent 60%),
-      radial-gradient(1000px 500px at -10% 110%, rgb(var(--accent) / 0.035), transparent 55%),
-      radial-gradient(60rem 60rem at 50% 0%, rgb(var(--overlay) / 0.015), transparent 70%);
-    background-attachment: fixed;
+    @apply bg-base font-sans text-text-primary antialiased;
+    overflow-x: hidden;
     overflow-y: hidden;
     overscroll-behavior: none;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    text-rendering: optimizeLegibility;
+  }
+
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']) {
+    cursor: pointer;
   }
 
   button,
@@ -120,55 +255,55 @@
     touch-action: manipulation;
   }
 
-  * {
-    box-sizing: border-box;
-  }
-
   h1,
   h2,
   h3 {
-    @apply font-display tracking-tight;
+    @apply font-display;
+    letter-spacing: -0.015em;
+  }
+
+  code,
+  kbd,
+  samp,
+  pre {
+    @apply font-mono;
   }
 
   ::selection {
-    background: rgb(var(--accent) / 0.25);
-    color: #fff;
+    background: rgb(var(--accent) / 0.28);
+    color: rgb(var(--text-primary));
   }
 
-  [data-theme='light'] ::selection {
-    color: #111;
-  }
-
-  /* Accessibility: Ensure sufficient contrast for text */
-  @media (prefers-contrast: more) {
-    --text-secondary: 90 90 90;
-    --text-muted: 70 70 70;
-  }
-
-  /* Focus visible for keyboard navigation */
-  button:focus-visible,
-  a:focus-visible,
-  input:focus-visible,
-  textarea:focus-visible,
-  select:focus-visible {
+  :focus-visible {
     outline: 2px solid rgb(var(--accent));
     outline-offset: 2px;
   }
 
-  /* Slim, premium scrollbars */
   ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+    width: 10px;
+    height: 10px;
   }
   ::-webkit-scrollbar-track {
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
     background: rgb(var(--surface-active));
+    border: 3px solid transparent;
+    background-clip: padding-box;
     border-radius: 999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: rgb(var(--surface-border));
+    background: rgb(var(--text-faint));
+    border: 3px solid transparent;
+    background-clip: padding-box;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --text-secondary: 200 203 209;
+    --text-muted: 160 164 172;
+    --surface-border: 70 74 82;
   }
 }
 
@@ -178,48 +313,50 @@
   }
 
   .card-hover {
-    @apply transition-all duration-300 hover:shadow-card-hover hover:border-accent/30;
+    @apply transition-[border-color,box-shadow,background-color] duration-150 hover:border-text-faint/60 hover:bg-surface-hover/40;
   }
 
   .glass {
-    @apply border border-overlay/5 bg-surface-input/80 backdrop-blur-xl;
+    @apply border border-surface-border bg-surface-elevated/95 backdrop-blur-md;
   }
 
   .glow-accent {
-    box-shadow: 0 0 0 1px rgb(var(--accent) / 0.2), 0 0 32px rgb(var(--accent) / 0.12);
+    box-shadow: 0 0 0 1px rgb(var(--accent) / 0.22);
   }
 
+  /* Kept for compatibility; Mission Control uses solid accent text */
   .text-gradient {
-    @apply bg-clip-text text-transparent bg-gradient-to-r from-accent via-accent/70 to-accent;
+    @apply text-accent;
   }
 
-  /* NOC-style grid backdrop for the network map */
   .grid-backdrop {
     background-image:
-      linear-gradient(rgb(var(--overlay) / 0.028) 1px, transparent 1px),
-      linear-gradient(90deg, rgb(var(--overlay) / 0.028) 1px, transparent 1px);
-    background-size: 32px 32px;
+      linear-gradient(rgb(var(--overlay) / 0.025) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(var(--overlay) / 0.025) 1px, transparent 1px);
+    background-size: 24px 24px;
   }
 
   .input-focus {
-    @apply outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent/50;
+    @apply outline-hidden focus:border-accent/60 focus:ring-2 focus:ring-accent/25;
   }
 
   .tabular {
     font-variant-numeric: tabular-nums;
   }
 
-  /* Fluid type scale — page headings scale between 320px and 2xl+ without
-     jumping between fixed breakpoint sizes. */
+  /* Small uppercase label used above values and in table headers */
+  .eyebrow {
+    @apply text-2xs font-medium tracking-[0.06em] text-text-muted uppercase;
+  }
+
   .fluid-h1 {
-    font-size: clamp(1.375rem, 1.1rem + 1.4vw, 2rem);
+    font-size: clamp(1.25rem, 1.05rem + 0.9vw, 1.625rem);
   }
 
   .fluid-h2 {
-    font-size: clamp(1.125rem, 1rem + 0.6vw, 1.375rem);
+    font-size: clamp(1.0625rem, 0.98rem + 0.4vw, 1.25rem);
   }
 
-  /* Horizontal tab strips / carousels: hide the scrollbar, keep scrolling. */
   .no-scrollbar {
     -ms-overflow-style: none;
     scrollbar-width: none;
@@ -229,10 +366,18 @@
   }
 }
 
+@layer base {
+  /* Mono values are always tabular so live numbers never jitter */
+  [class~='font-mono'],
+  [class~='tabular'] {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: normal;
+  }
+}
+
 /*
-  Responsive tables: rows collapse into stacked cards below the sm breakpoint.
+  Responsive tables: rows collapse into stacked cards below md.
   Give every <td> a data-label attribute to act as the row label.
-  Unlayered so it wins over Tailwind utilities on mobile.
 */
 @media (max-width: 768px) {
   input,
@@ -247,32 +392,27 @@
   .table-cards td {
     display: block;
   }
-
   .table-cards {
     width: 100%;
     max-width: 100%;
   }
-
   .table-cards thead {
     display: none;
   }
-
   .table-cards tbody {
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
   }
-
   .table-cards tbody tr {
     display: flex;
     flex-direction: column;
     gap: 0.45rem;
-    padding: 0.8rem;
-    border: 1px solid rgb(var(--surface-border) / 0.7);
-    border-radius: 0.75rem;
+    padding: 0.75rem;
+    border: 1px solid rgb(var(--surface-border));
+    border-radius: 0.5rem;
     background: rgb(var(--surface-input));
   }
-
   .table-cards td {
     display: flex;
     align-items: center;
@@ -282,68 +422,33 @@
     padding: 0 !important;
     border: 0 !important;
   }
-
   .table-cards td > * {
     min-width: 0;
     text-align: right;
   }
-
   .table-cards td:first-child {
     display: block;
     justify-content: flex-start;
     gap: 0;
     text-align: left;
   }
-
   .table-cards td:first-child > * {
     text-align: left;
   }
-
   .table-cards td:first-child::before {
     content: none;
   }
-
   .table-cards td::before {
     content: attr(data-label);
     flex-shrink: 0;
     font-size: 0.625rem;
     font-weight: 600;
     text-transform: uppercase;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.06em;
     color: rgb(var(--text-muted));
   }
 }
 
-/* Animated number count-up underline glow */
-@keyframes glow-pulse {
-  0%,
-  100% {
-    opacity: 0.5;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-
-.animate-glow-pulse {
-  animation: glow-pulse 2.4s ease-in-out infinite;
-}
-
-/* Tablet-specific polish: tighter spacing, better touch targets */
-@media (min-width: 768px) and (max-width: 1023px) {
-  .card {
-    border-radius: 16px;
-  }
-}
-
-/* Premium hover lift for interactive cards on tablet+ */
-@media (hover: hover) and (pointer: fine) {
-  .card-hover:hover {
-    transform: translateY(-1px);
-  }
-}
-
-/* Smooth scrolling for the entire page */
 @media (prefers-reduced-motion: no-preference) {
   html {
     scroll-behavior: smooth;
@@ -351,15 +456,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-}
-
-/* Prevent layout shift from scrollbar */
-html {
-  scrollbar-gutter: stable;
 }

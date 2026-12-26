@@ -1,5 +1,5 @@
 import { useId, useMemo } from 'react';
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 
 interface SparklineProps {
   data: number[];
@@ -33,7 +33,7 @@ export function Sparkline({
   data,
   width = 140,
   height = 36,
-  color = 'var(--accent)',
+  color = 'rgb(var(--accent))',
   min,
   max,
   id = 'spark',
@@ -62,7 +62,7 @@ export function Sparkline({
 
   if (!linePath) return null;
 
-  const uid = `${id}-${color.replace('#', '')}-${reactId.replace(/[^a-zA-Z0-9]/g, '')}`;
+  const uid = `${id}-${color}-${reactId}`.replace(/[^a-zA-Z0-9-]/g, '');
 
   return (
     <svg

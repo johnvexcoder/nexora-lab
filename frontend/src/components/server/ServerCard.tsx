@@ -1,4 +1,4 @@
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { Link } from 'react-router-dom';
 import { ArrowUpRight, Cpu, HardDrive, MemoryStick, Thermometer, ArrowDown, ArrowUp, Layers, Server as ServerIcon } from 'lucide-react';
 import type { ServerRuntime } from '@/types';
@@ -109,7 +109,7 @@ export function ServerCard({ server, index }: { server: ServerRuntime; index: nu
             <span
               key={tag.id}
               className={cn(
-                'whitespace-nowrap rounded border px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide',
+                'whitespace-nowrap rounded-sm border px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide',
                 systemTagToneClass(tag),
               )}
               title={`${tag.label}: ${tag.running ? 'running' : tag.installed ? 'installed, stopped' : 'not installed'}`}
@@ -118,7 +118,7 @@ export function ServerCard({ server, index }: { server: ServerRuntime; index: nu
             </span>
           ))}
           {(s.capabilities ?? []).map((cap) => (
-            <span key={cap} className="whitespace-nowrap rounded border border-surface-border bg-surface-input px-1.5 py-0.5 text-[8px] font-medium uppercase tracking-wide text-text-muted">
+            <span key={cap} className="whitespace-nowrap rounded-sm border border-surface-border bg-surface-input px-1.5 py-0.5 text-[8px] font-medium uppercase tracking-wide text-text-muted">
               {CAPABILITY_META[cap]?.label ?? cap}
             </span>
           ))}
@@ -126,7 +126,7 @@ export function ServerCard({ server, index }: { server: ServerRuntime; index: nu
 
         {/* ── RESOURCE METRICS ───────────────────────────────────── */}
         <div className="mt-2.5 grid grid-cols-4 gap-2">
-          <CompactMetric serverId={s.id} label="CPU" icon={Cpu} value={cpuPct} suffix="%" spark={sparklines?.cpu} color="var(--accent)" tone={cpuPct >= 85 ? 'crit' : cpuPct >= 70 ? 'warn' : 'good'} />
+          <CompactMetric serverId={s.id} label="CPU" icon={Cpu} value={cpuPct} suffix="%" spark={sparklines?.cpu} color="rgb(var(--accent))" tone={cpuPct >= 85 ? 'crit' : cpuPct >= 70 ? 'warn' : 'good'} />
           <CompactMetric serverId={s.id} label="RAM" icon={MemoryStick} value={ramPct} suffix="%" spark={sparklines?.ram} color="#60A5FA" tone={ramPct >= 85 ? 'crit' : ramPct >= 70 ? 'warn' : 'good'} sub={`${formatBytes(server.ramUsedGb)} / ${formatBytes(s.ramTotalGb)}`} />
           <CompactMetric serverId={s.id} label="Disk" icon={HardDrive} value={diskPct} suffix="%" spark={sparklines?.disk} color="#F59E0B" tone={diskPct >= 85 ? 'crit' : diskPct >= 70 ? 'warn' : 'good'} sub={`${formatBytes(server.diskUsedGb)} / ${formatBytes(s.diskTotalGb)}`} />
           <CompactMetric serverId={s.id} label="Temp" icon={Thermometer} value={profile.temperature.value} suffix="°C" spark={sparklines?.temp} color="#F97316" tone={tempTone} unavailable={!profile.temperature.available} />
@@ -209,7 +209,7 @@ function CompactMetric({
 
 function MiniMetric({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="rounded border border-surface-border bg-surface-input/50 px-1.5 py-1">
+    <div className="rounded-sm border border-surface-border bg-surface-input/50 px-1.5 py-1">
       <div className="text-xs font-semibold tabular text-text-primary">{value}</div>
       <div className="text-[8px] uppercase tracking-widest text-text-muted">{label}</div>
     </div>
