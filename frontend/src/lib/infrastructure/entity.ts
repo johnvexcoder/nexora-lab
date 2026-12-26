@@ -56,6 +56,7 @@ export interface EntityProfile {
 }
 
 const PLATFORM_BY_OS: Array<[RegExp, string]> = [
+  [/Proxmox\s*Backup/i, 'Proxmox Backup Server'],
   [/Proxmox/i, 'Proxmox VE'],
   [/TrueNAS/i, 'TrueNAS'],
   [/OPNsense/i, 'OPNsense'],

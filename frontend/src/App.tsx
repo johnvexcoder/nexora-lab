@@ -4,6 +4,7 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import DashboardPage from '@/pages/DashboardPage';
 import ServersPage from '@/pages/ServersPage';
 import ServerDetailPage from '@/pages/ServerDetailPage';
+import WorkloadsPage from '@/pages/WorkloadsPage';
 import AlertsPage from '@/pages/AlertsPage';
 import NetworkPage from '@/pages/NetworkPage';
 import SettingsPage from '@/pages/SettingsPage';
@@ -29,6 +30,7 @@ export default function App() {
             <Route path="/" element={<DashboardPage />} />
             <Route path="/servers" element={<ServersPage />} />
             <Route path="/servers/:id" element={<ServerDetailPage />} />
+            <Route path="/workloads" element={<WorkloadsPage />} />
             <Route path="/alerts" element={<AlertsPage />} />
             <Route path="/network" element={<NetworkPage />} />
             <Route

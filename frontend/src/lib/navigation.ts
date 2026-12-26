@@ -1,4 +1,4 @@
-import { BellRing, LayoutDashboard, Network, Server, Settings, type LucideIcon } from 'lucide-react';
+import { BellRing, Boxes, LayoutDashboard, Network, Server, Settings, type LucideIcon } from 'lucide-react';
 
 export interface NavItem {
   to: string;
@@ -22,7 +22,8 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'Monitor',
     items: [
       { to: '/', label: 'Overview', icon: LayoutDashboard, chord: 'o', end: true, hint: 'Fleet health at a glance' },
-      { to: '/servers', label: 'Fleet', icon: Server, chord: 'f', hint: 'Hosts, hypervisors, VMs and containers' },
+      { to: '/servers', label: 'Fleet', icon: Server, chord: 'f', hint: 'Hosts, hypervisors and appliances' },
+      { to: '/workloads', label: 'Workloads', icon: Boxes, chord: 'w', hint: 'VMs, LXC and containers' },
       { to: '/network', label: 'Topology', icon: Network, chord: 't', hint: 'Live network map' },
     ],
   },

@@ -22,11 +22,11 @@ interface MetricDef {
 export const METRIC_DEFS: Record<MetricKey, MetricDef> = {
   cpu: { key: 'cpu', label: 'CPU', unit: '%', color: '#34D399', fmt: (v) => `${Math.round(v)}%`, max: 100 },
   ram: { key: 'ram', label: 'Memory', unit: '%', color: '#5C9CFF', fmt: (v) => `${Math.round(v)}%`, max: 100 },
-  disk: { key: 'disk', label: 'Storage', unit: '%', color: '#F5A524', fmt: (v) => `${Math.round(v)}%`, max: 100 },
+  disk: { key: 'disk', label: 'Storage', unit: '%', color: '#F472B6', fmt: (v) => `${Math.round(v)}%`, max: 100 },
   temp: { key: 'temp', label: 'Temperature', unit: '°C', color: '#FB923C', fmt: (v) => `${Math.round(v)}°C` },
   netUp: { key: 'netUp', label: 'Upload', unit: 'Mb/s', color: '#C084FC', fmt: (v) => `${Math.round(v)} Mb/s` },
   netDown: { key: 'netDown', label: 'Download', unit: 'Mb/s', color: '#22D3EE', fmt: (v) => `${Math.round(v)} Mb/s` },
-  load: { key: 'load', label: 'Load', unit: '', color: '#F472B6', fmt: (v) => v.toFixed(2) },
+  load: { key: 'load', label: 'Load', unit: '', color: '#A78BFA', fmt: (v) => v.toFixed(2) },
 };
 
 const RANGES: { value: HistoryRange; label: string }[] = [
@@ -42,12 +42,15 @@ export function MetricChart({
   range,
   onRangeChange,
   height = 240,
+  bare = false,
 }: {
   server: ServerRuntime;
   metric: MetricKey;
   range: HistoryRange;
   onRangeChange?: (range: HistoryRange) => void;
   height?: number;
+  /** Chart only: no title row or range buttons (the page owns those). */
+  bare?: boolean;
 }) {
   const accent = useAccentHex();
   const def = useMemo(() => {
@@ -125,11 +128,13 @@ export function MetricChart({
     };
   }, [data, def, theme]);
 
+  if (bare) return <EChart option={option} height={height} />;
+
   return (
     <div className="flex flex-col">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-1">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="h-2.5 w-2.5 shrink-0 rounded-xs" style={{ backgroundColor: def.color, boxShadow: `0 0 8px ${def.color}` }} />
+          <span className="h-2.5 w-2.5 shrink-0 rounded-xs" style={{ backgroundColor: def.color }} />
           <span className="text-sm font-semibold text-text-primary">{def.label}</span>
           <span className="text-xs text-text-muted">
             {def.max ? `${def.max}% max` : ''}

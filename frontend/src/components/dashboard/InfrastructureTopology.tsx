@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { Globe, ShieldCheck, Cpu, MemoryStick, HardDrive, Thermometer } from 'lucide-react';
+import { Globe, ShieldCheck } from 'lucide-react';
 import type { NetworkNode, ServerRuntime } from '@/types';
 import { getStatusMeta } from '@/components/topology/nodes';
 import { cn, pct } from '@/lib/utils';
-import { classifyEntity, iconKeyFor } from '@/lib/infrastructure/entity';
-import { INFRA_ICON_COMPONENTS } from '@/lib/icons';
+import { classifyEntity } from '@/lib/infrastructure/entity';
+import { DistroIcon } from '@/components/ui/DistroIcon';
+import { StatusDot } from '@/components/ui/Status';
+import { TONE_BAR, TONE_TEXT, toneFor, type MetricKind } from '@/lib/fleetModel';
 import {
   INFRA_HOST_TYPES,
   isWorkload,
@@ -48,33 +50,26 @@ function buildServerLookup(servers: ServerRuntime[]): Map<string, ServerRuntime>
 function MetricBar({
   label,
   value,
-  color,
-  icon,
+  kind,
   suffix = '%',
 }: {
   label: string;
   value: number | null;
-  color: string;
-  icon: React.ReactNode;
+  kind: MetricKind;
   suffix?: string;
 }) {
   const known = value != null && Number.isFinite(value);
   const clamped = known ? Math.min(100, Math.max(0, value)) : 0;
+  const tone = toneFor(kind, known ? value : null);
   return (
     <div className="flex items-center gap-2">
-      <span className="flex w-9 shrink-0 items-center gap-1 text-text-muted">
-        <span className="shrink-0 text-[10px]">{icon}</span>
-        <span className="text-[10px] font-semibold uppercase tracking-wider">{label}</span>
-      </span>
-      <span className="relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-border/50" aria-hidden="true">
-        {known && (
-          <span
-            className="absolute inset-y-0 left-0 rounded-full transition-all duration-500"
-            style={{ width: `${clamped}%`, backgroundColor: color }}
-          />
+      <span className="w-8 shrink-0 text-2xs font-medium tracking-[0.04em] text-text-muted uppercase">{label}</span>
+      <span className="relative h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-active" aria-hidden="true">
+        {known && kind !== 'temp' && (
+          <span className={cn('absolute inset-y-0 left-0 rounded-full transition-[width] duration-500', TONE_BAR[tone])} style={{ width: `${clamped}%` }} />
         )}
       </span>
-      <span className="w-12 shrink-0 text-right font-mono text-[10px] tabular text-text-primary">
+      <span className={cn('w-10 shrink-0 text-right text-[11px] tabular', known ? TONE_TEXT[tone] : 'text-text-faint')}>
         {known ? `${Math.round(value)}${suffix}` : '—'}
       </span>
     </div>
@@ -96,7 +91,6 @@ function HostCard({
 }) {
   const meta = statusMeta(node.status);
   const profile = server ? classifyEntity(server) : null;
-  const IconComponent = INFRA_ICON_COMPONENTS[profile ? iconKeyFor(profile) : 'physical'];
   const displayName = profile?.displayName ?? node.label;
   const platform = profile?.platform ?? PLATFORM_LABEL[node.type] ?? node.type;
   const ramPct =
@@ -121,53 +115,36 @@ function HostCard({
       onPointerLeave={onRelationshipClose}
       onFocus={(event) => onRelationshipOpen(event.currentTarget.getBoundingClientRect())}
       onBlur={onRelationshipClose}
-      className="group relative flex w-56 flex-col gap-2.5 rounded-2xl border border-surface-border/60 bg-surface-elevated/90 p-3 text-left shadow-card backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-accent/40 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50"
+      className="group relative flex w-56 flex-col gap-2.5 rounded-lg border border-surface-border bg-surface-elevated p-3 text-left transition-colors duration-150 hover:border-text-faint/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
       aria-label={`${displayName}, ${platform}, ${meta.label}${server?.spec.ip ? `, ${server.spec.ip}` : ''}`}
       aria-describedby={`rel-${node.id}`}
     >
       <div className="flex items-start gap-2.5">
-        <span
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border"
-          style={{ backgroundColor: `${meta.color}1a`, borderColor: `${meta.color}44`, color: meta.color }}
-        >
-          {IconComponent && <IconComponent size={18} />}
-        </span>
+        <DistroIcon os={server?.spec.os} size="md" />
         <div className="min-w-0 flex-1 leading-tight">
-          <div className="truncate text-sm font-semibold text-text-primary group-hover:text-accent">{displayName}</div>
+          <div className="truncate text-[13px] font-medium text-text-primary">{displayName}</div>
           <div className="truncate text-[11px] text-text-muted">{platform}</div>
-          <div className="mt-0.5 truncate font-mono text-[10px] text-text-secondary">{server?.spec.ip ?? node.ip ?? '—'}</div>
+          <div className="mt-0.5 truncate font-mono text-[10px] text-text-faint">{server?.spec.ip ?? node.ip ?? '—'}</div>
         </div>
-        <span
-          className="mt-1 inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider"
-          style={{ backgroundColor: meta.bgColor, color: meta.color }}
-        >
-          <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: meta.color }} aria-hidden="true" />
+        <span className="mt-0.5 inline-flex shrink-0 items-center gap-1.5 text-[11px] text-text-secondary">
+          <StatusDot status={node.status} className="size-2 [&>span]:size-2" />
           {meta.label}
         </span>
       </div>
 
-      {(vmCount != null || containerCount != null) && (
-        <div className="grid grid-cols-2 gap-1.5">
-          {vmCount != null && (
-            <div className="rounded-lg border border-surface-border/60 bg-surface-input/60 px-2 py-1 text-center">
-              <div className="font-display text-sm font-bold tabular text-text-primary">{vmCount}</div>
-              <div className="text-[9px] uppercase tracking-widest text-text-muted">VMs</div>
-            </div>
-          )}
-          {containerCount != null && (
-            <div className="rounded-lg border border-surface-border/60 bg-surface-input/60 px-2 py-1 text-center">
-              <div className="font-display text-sm font-bold tabular text-text-primary">{containerCount}</div>
-              <div className="text-[9px] uppercase tracking-widest text-text-muted">CTs</div>
-            </div>
-          )}
+      {((vmCount ?? 0) > 0 || (containerCount ?? 0) > 0) && (
+        <div className="text-[11px] text-text-muted tabular">
+          {(vmCount ?? 0) > 0 && <span><span className="text-text-primary">{vmCount}</span> VMs</span>}
+          {(vmCount ?? 0) > 0 && (containerCount ?? 0) > 0 && <span className="mx-1.5 text-text-faint">·</span>}
+          {(containerCount ?? 0) > 0 && <span><span className="text-text-primary">{containerCount}</span> containers</span>}
         </div>
       )}
 
-      <div className="flex flex-col gap-1.5 border-t border-surface-border/40 pt-2">
-        <MetricBar label="CPU" value={cpu} color="#22D3EE" icon={<Cpu className="h-2.5 w-2.5" />} />
-        <MetricBar label="RAM" value={ramPct} color="#0EA5E9" icon={<MemoryStick className="h-2.5 w-2.5" />} />
-        <MetricBar label="Disk" value={diskPct} color="#7C3AED" icon={<HardDrive className="h-2.5 w-2.5" />} />
-        <MetricBar label="Temp" value={temp?.available ? temp.value : null} suffix="°C" color="#F97316" icon={<Thermometer className="h-2.5 w-2.5" />} />
+      <div className="flex flex-col gap-1.5 border-t border-surface-border pt-2">
+        <MetricBar label="CPU" value={cpu} kind="cpu" />
+        <MetricBar label="Mem" value={ramPct} kind="ram" />
+        <MetricBar label="Disk" value={diskPct} kind="disk" />
+        <MetricBar label="Temp" value={temp?.available ? temp.value : null} suffix="°C" kind="temp" />
       </div>
     </button>
   );
@@ -225,7 +202,7 @@ export function InfrastructureTopology({
 
   if (loading && hosts.length === 0 && !gateway) {
     return (
-      <div className="flex h-72 items-center justify-center rounded-2xl border border-surface-border/40 text-sm text-text-muted">
+      <div className="flex h-72 items-center justify-center text-sm text-text-muted">
         Loading infrastructure…
       </div>
     );
@@ -233,7 +210,7 @@ export function InfrastructureTopology({
 
   if (!loading && error && hosts.length === 0) {
     return (
-      <div className="flex h-72 items-center justify-center rounded-2xl border border-surface-border/40 px-6 text-center text-sm text-text-secondary">
+      <div className="flex h-72 items-center justify-center px-6 text-center text-sm text-text-secondary">
         Unable to load infrastructure topology.
       </div>
     );
@@ -241,7 +218,7 @@ export function InfrastructureTopology({
 
   if (!loading && !error && hosts.length === 0 && !gateway) {
     return (
-      <div className="flex h-72 items-center justify-center rounded-2xl border border-surface-border/40 text-sm text-text-muted">
+      <div className="flex h-72 items-center justify-center text-sm text-text-muted">
         No infrastructure nodes discovered.
       </div>
     );
@@ -251,47 +228,36 @@ export function InfrastructureTopology({
   const gatewayMeta = gateway ? statusMeta(gateway.status) : undefined;
 
   return (
-    <div className={cn('relative flex h-full min-h-[26rem] flex-col items-center overflow-hidden rounded-2xl border border-surface-border/40 bg-surface/20 px-4 py-6', className)}>
-      {/* Atmospheric background */}
-      <div className="pointer-events-none absolute inset-0" aria-hidden="true">
-        <div className="absolute inset-0 opacity-40" style={{ backgroundImage: 'radial-gradient(circle at 50% 0%, rgba(34,211,238,0.08), transparent 55%)' }} />
-        <div className="grid-backdrop absolute inset-0 opacity-20" />
-        <div className="absolute left-1/2 top-0 h-full w-px -translate-x-1/2 bg-gradient-to-b from-cyan-500/30 via-accent/20 to-transparent" />
-      </div>
+    <div className={cn('relative flex h-full flex-col items-center overflow-hidden px-4 py-6', className)}>
+      <div className="grid-backdrop pointer-events-none absolute inset-0 opacity-40" aria-hidden="true" />
 
       {/* Internet */}
       {internet && (
         <div className="relative z-10 flex flex-col items-center">
-          <div className="flex flex-col items-center gap-1 rounded-2xl border border-cyan-400/20 bg-cyan-400/5 px-6 py-3 backdrop-blur-md">
-            <Globe className="h-8 w-8 text-cyan-400" style={{ filter: 'drop-shadow(0 0 10px rgba(34,211,238,0.4))' }} />
-            <span className="text-sm font-semibold text-text-primary">Internet</span>
-            <span className="text-[10px] uppercase tracking-widest text-text-muted">Upstream</span>
+          <div className="flex items-center gap-2 rounded-lg border border-surface-border bg-surface-elevated px-3 py-1.5">
+            <Globe className="size-3.5 text-text-muted" />
+            <span className="text-xs font-medium text-text-primary">Internet</span>
+            {internetMeta && <StatusDot status={internet.status} className="size-2 [&>span]:size-2" />}
           </div>
-          <span className="mt-1 h-5 w-0.5 rounded-full bg-accent/40" aria-hidden="true" />
+          <span className="h-5 w-px bg-surface-border" aria-hidden="true" />
         </div>
       )}
 
       {/* Gateway */}
       {gateway && (
         <div className="relative z-10 mt-0.5 flex flex-col items-center">
-          <div className="flex items-center gap-3 rounded-2xl border border-accent/25 bg-surface-elevated/90 px-6 py-3 shadow-card backdrop-blur-md">
-            <span
-              className="flex h-10 w-10 items-center justify-center rounded-xl"
-              style={{ backgroundColor: `${gatewayMeta?.color ?? '#22D3EE'}1a`, color: gatewayMeta?.color ?? '#22D3EE' }}
-            >
-              <ShieldCheck className="h-5 w-5" />
+          <div className="flex items-center gap-3 rounded-lg border border-surface-border bg-surface-elevated px-3 py-2">
+            <span className="flex size-7 items-center justify-center rounded-md border border-surface-border bg-surface-input text-text-secondary">
+              <ShieldCheck className="size-3.5" />
             </span>
             <div className="leading-tight">
-              <div className="text-sm font-semibold text-text-primary">Router / Firewall</div>
-              <div className="font-mono text-[11px] text-text-secondary">
+              <div className="text-[13px] font-medium text-text-primary">Router / Firewall</div>
+              <div className="font-mono text-[10px] text-text-faint">
                 {(servers.find((s) => s.spec.role === 'gateway')?.spec.ip) ?? '—'}
               </div>
             </div>
-            <span
-              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider"
-              style={{ backgroundColor: `${gatewayMeta?.color ?? '#22C55E'}1a`, color: gatewayMeta?.color ?? '#22C55E' }}
-            >
-              <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: gatewayMeta?.color ?? '#22C55E' }} aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-text-secondary">
+              <StatusDot status={gateway.status} className="size-2 [&>span]:size-2" />
               {gatewayMeta?.label ?? 'Unknown'}
             </span>
           </div>
@@ -301,8 +267,8 @@ export function InfrastructureTopology({
       {/* Branch connectors */}
       {hosts.length > 0 && (
         <div className="relative z-10 flex flex-col items-center" aria-hidden="true">
-          <span className="h-5 w-0.5 rounded-full bg-accent/40" />
-          <span className="h-px w-3/4 max-w-md rounded-full bg-accent/30" />
+          <span className="h-5 w-px bg-surface-border" />
+          <span className="h-px w-3/4 max-w-2xl bg-surface-border" />
         </div>
       )}
 
@@ -364,7 +330,7 @@ function RelationshipTooltip({
     <div
       id={`rel-${node.id}`}
       role="tooltip"
-      className="pointer-events-none fixed z-[100] w-56 -translate-x-1/2 rounded-xl border border-surface-border bg-black/95 p-3 text-left shadow-2xl backdrop-blur-md"
+      className="pointer-events-none fixed z-[100] w-56 -translate-x-1/2 rounded-xl border border-surface-border bg-surface-elevated p-3 text-left shadow-popover"
       style={{
         left,
         top: placeAbove ? anchor.top - 8 : anchor.bottom + 8,

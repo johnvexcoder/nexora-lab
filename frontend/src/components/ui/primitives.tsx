@@ -131,6 +131,17 @@ export function MenuRadioItem({ className, children, ...props }: ComponentProps<
   );
 }
 
+export function MenuCheckboxItem({ className, children, ...props }: ComponentProps<typeof DropdownMenu.CheckboxItem>) {
+  return (
+    <DropdownMenu.CheckboxItem className={cn(ITEM, 'pr-8', className)} {...props}>
+      {children}
+      <DropdownMenu.ItemIndicator className="absolute right-2 text-accent">
+        <Check />
+      </DropdownMenu.ItemIndicator>
+    </DropdownMenu.CheckboxItem>
+  );
+}
+
 export function MenuLabel({ className, ...props }: ComponentProps<typeof DropdownMenu.Label>) {
   return <DropdownMenu.Label className={cn('eyebrow px-2 pb-1 pt-2', className)} {...props} />;
 }
