@@ -8,13 +8,12 @@ import type {
   QuickStat,
   ServerRuntime,
 } from '../types';
-import type { HistoryPoint, HistoryRange, StatsHistoryPoint, DockerHostProfile, DockerContainerInfo } from './types';
+import type { DockerHostProfile, DockerContainerInfo } from './types';
 import type { MetricsProvider } from './types';
 import { TelemetryEngine } from '../telemetry/engine';
 import { countMetrics } from '../db/database';
 import { SERVER_SPECS, CLUSTER_NAMES, MOCK_SERVER_CONTAINERS } from '../mock-data/servers';
 import { clamp, round } from '../telemetry/random';
-import { historyForServer, statsHistoryFor } from './history';
 import { resolveSystemTags, type SystemTagReport } from '../services/systemTags';
 
 function withMockSystemTags(server: ServerRuntime): ServerRuntime {
@@ -63,15 +62,6 @@ export class MockMetricsProvider implements MetricsProvider {
         s.spec.hostname === id,
       );
     return server ? withMockSystemTags(server) : undefined;
-  }
-
-  getHistory(serverId: string, range: HistoryRange): HistoryPoint[] {
-    return historyForServer(serverId, range);
-  }
-
-  /** Dashboard-wide sparklines: aggregates every server's history into one series. */
-  getStatsHistory(range: HistoryRange): StatsHistoryPoint[] {
-    return statsHistoryFor(range, this.getServers());
   }
 
   getGlobalHealth(): GlobalHealth {

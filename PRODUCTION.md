@@ -109,6 +109,43 @@ Replace the hostname with your own and arrange certificate issuance. Caddy handl
 
 Set `DEPLOYMENT_PROFILE=hardened`, `COOKIE_SECURE=true`, `CORS_ORIGIN=https://nexora.example.com`, `MOCK_MODE=false`, a 32+ character random encryption key, and verified Proxmox TLS. Recreate the containers. Permit only the proxy's TCP/443 (and TCP/80 if required for certificate issuance) externally. Keep 3000/4000 unreachable externally. The agent mTLS port (4443) terminates TLS itself and must not sit behind a TLS-terminating proxy; forward it as plain TCP if agents connect from outside, and set `AGENT_TLS_PUBLIC_URL=https://HOST:PORT` (or `AGENT_TLS_PUBLIC_PORT`) when the address agents use differs from the dashboard host and port 4443. Test HTTPS login, Secure cookies, logout, WebSocket updates, and agent pairing through the real proxy. Do not publish until these checks pass. Public `/api/health` is coarse liveness, not confirmation that every monitored host is reachable; authenticated `/api/diagnostics` provides provider detail.
 
+## Long-term metrics
+
+Nexora keeps every sample for 24 hours and 5-minute averages for 30 days in its own database. That needs no setup and feeds the host pages and the **Metrics** page. `HISTORY_RETENTION_HOURS` and `HISTORY_ROLLUP_DAYS` change the two windows; both are part of every database backup.
+
+To keep full detail for months or years, run the bundled [VictoriaMetrics](https://victoriametrics.com/) container. Set in `.env`:
+
+```dotenv
+COMPOSE_PROFILES=metrics
+VICTORIAMETRICS_URL=http://victoriametrics:8428
+METRICS_RETENTION_DAYS=365
+```
+
+Then `docker compose up -d --wait`. The first start copies the history Nexora already has, and the Metrics page offers 90-day and 1-year ranges when the retention covers them.
+
+- The last 24 hours always come from Nexora's own database, so live charts keep working when VictoriaMetrics is down. Older windows fall back to the 5-minute averages, with a notice on the page.
+- Samples recorded during an outage are sent once VictoriaMetrics is back. After an outage longer than `HISTORY_RETENTION_HOURS`, the older part arrives as 5-minute averages.
+- History copied as 5-minute averages has no finer detail: zooming in stops at 5 minutes, and **Peak** shows the highest average, slightly below the true peak.
+- VictoriaMetrics data is **not** in Nexora's backups. Back up its volume (`homelab-os_victoria-data`) separately if you need it, using a [VictoriaMetrics snapshot](https://docs.victoriametrics.com/#how-to-work-with-snapshots) or with the container stopped.
+- The container has no login and publishes no port. Don't publish 8428. To use a server of your own instead, leave `COMPOSE_PROFILES` unset, point `VICTORIAMETRICS_URL` at it, and set `VICTORIAMETRICS_USERNAME` and `VICTORIAMETRICS_PASSWORD` if it asks for a login.
+- Lowering `METRICS_RETENTION_DAYS` deletes older samples for good.
+
+### Prometheus and Grafana
+
+Set `METRICS_EXPORT_TOKEN` to at least 24 random characters (`openssl rand -hex 32`) and recreate the backend. `GET /metrics` on the dashboard address then serves the current state of every host and container. Without a token the endpoint answers 404.
+
+```yaml
+scrape_configs:
+  - job_name: nexora
+    scrape_interval: 15s
+    authorization:
+      credentials: YOUR_METRICS_EXPORT_TOKEN
+    static_configs:
+      - targets: ["192.168.50.10:3000"]
+```
+
+The token reads host names, addresses and container names, so treat it like a password. Host metrics use the same names in the export and in VictoriaMetrics (`nexora_host_cpu_percent`, `nexora_host_up`, …).
+
 ## Backups
 
 Use the online backup API/UI or CLI to create a consistent SQLite snapshot:

@@ -33,7 +33,7 @@ export function BottomNav() {
                     <span className="absolute -right-1 -top-0.5 size-2 rounded-full bg-accent ring-2 ring-base-soft" />
                   )}
                 </span>
-                <span className="text-[10px] font-medium leading-none">{item.label}</span>
+                <span className="max-w-full truncate text-[10px] leading-[1.35] font-medium">{item.label}</span>
               </div>
             )}
           </NavLink>

@@ -1,14 +1,13 @@
 /**
  * Standalone seeding script: `npm run seed -w backend`
- * Drops history and regenerates HISTORY_RETENTION_HOURS of fake telemetry.
+ * Drops the simulated history and regenerates it. Real history is left alone.
  */
-import { getDb, insertMetrics, queryMetrics, countMetrics } from '../db/database';
-import { seedHistory } from '../services/simulator';
+import { countMetrics } from '../db/database';
+import { purgeSimulatedMetrics } from '../metrics/sqliteStore';
+import { seedDemoHistory } from '../services/demoHistory';
 import { config } from '../config';
 
-const db = getDb();
-db.prepare(`DELETE FROM metrics`).run();
-
-const seeded = seedHistory({ insertMetrics, queryMetrics });
-console.log(`Seeded ${seeded} history points (${config.historyRetentionHours}h @ 30s).`);
-console.log(`Total in db: ${countMetrics()}`);
+purgeSimulatedMetrics();
+const seeded = seedDemoHistory();
+console.log(`Seeded ${seeded} history points (${config.historyRetentionHours}h of samples, ${config.historyRollupDays} days of 5-minute rollups).`);
+console.log(`Raw samples in db: ${countMetrics()}`);

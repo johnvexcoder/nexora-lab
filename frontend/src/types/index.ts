@@ -223,18 +223,10 @@ export interface ClusterInfo {
   offline: number;
 }
 
-export interface HistoryPoint {
-  ts: number;
-  cpu: number;
-  ram: number;
-  disk: number;
-  temp: number;
-  netUp: number;
-  netDown: number;
-  load: number;
-}
+/** One bucket of a host's history. Null means nothing was measured in it. */
+export type HistoryPoint = { ts: number } & Record<HistoryMetric, number | null>;
 
-export type HistoryRange = '15m' | '1h' | '6h' | '24h';
+export type HistoryRange = '15m' | '1h' | '6h' | '24h' | '7d' | '30d' | '90d' | '1y';
 
 export interface StatsHistoryPoint {
   ts: number;
@@ -245,6 +237,50 @@ export interface StatsHistoryPoint {
 }
 
 export type MetricKey = 'cpu' | 'ram' | 'disk' | 'temp' | 'netUp' | 'netDown' | 'load';
+/** Everything history is kept for: the live metrics plus availability. */
+export type HistoryMetric = MetricKey | 'up';
+
+export interface MetricsCatalog {
+  metrics: Array<{ key: HistoryMetric; label: string; unit: string; decimals: number }>;
+  ranges: HistoryRange[];
+  store: {
+    kind: 'local' | 'victoriametrics';
+    healthy: boolean;
+    pendingRows: number;
+    rawHours: number;
+    rollupDays: number;
+    retentionDays: number;
+  };
+}
+
+export interface MetricStats {
+  min: number | null;
+  avg: number | null;
+  max: number | null;
+  last: number | null;
+}
+
+export interface MetricSeries {
+  hostId: string;
+  name: string;
+  /** One value per bucket, starting at `from`. */
+  values: Array<number | null>;
+  stats: MetricStats;
+}
+
+export interface MetricsQueryResult {
+  metric: HistoryMetric;
+  unit: string;
+  agg: 'avg' | 'max';
+  from: number;
+  to: number;
+  stepMs: number;
+  source: 'local' | 'victoriametrics';
+  /** The long-term store failed; local 5-minute averages answered instead. */
+  degraded: boolean;
+  series: MetricSeries[];
+  previous: { from: number; to: number; series: MetricSeries[] } | null;
+}
 
 export interface BootStats {
   historySeeded: boolean;

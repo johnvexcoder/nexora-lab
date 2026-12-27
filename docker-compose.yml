@@ -31,6 +31,13 @@ services:
       - AGENT_TLS_PORT=4443
       - AGENT_TLS_PUBLIC_PORT=${AGENT_TLS_PORT:-4443}
       - AGENT_TLS_PUBLIC_URL=${AGENT_TLS_PUBLIC_URL:-}
+      - HISTORY_RETENTION_HOURS=${HISTORY_RETENTION_HOURS:-24}
+      - HISTORY_ROLLUP_DAYS=${HISTORY_ROLLUP_DAYS:-30}
+      - VICTORIAMETRICS_URL=${VICTORIAMETRICS_URL:-}
+      - VICTORIAMETRICS_USERNAME=${VICTORIAMETRICS_USERNAME:-}
+      - VICTORIAMETRICS_PASSWORD=${VICTORIAMETRICS_PASSWORD:-}
+      - METRICS_RETENTION_DAYS=${METRICS_RETENTION_DAYS:-365}
+      - METRICS_EXPORT_TOKEN=${METRICS_EXPORT_TOKEN:-}
     volumes:
       - homelab-data:/data
     expose:
@@ -91,6 +98,41 @@ services:
       timeout: 3s
       retries: 3
 
+  # Optional long-term metrics store. Starts only with COMPOSE_PROFILES=metrics
+  # (see "Long-term metrics" in PRODUCTION.md). It has no login of its own, so
+  # it is reachable from the other two containers and never published.
+  victoriametrics:
+    image: docker.io/victoriametrics/victoria-metrics:v1.159.0
+    container_name: nexora-victoriametrics
+    profiles: ["metrics"]
+    restart: unless-stopped
+    command:
+      - -storageDataPath=/storage
+      - -retentionPeriod=${METRICS_RETENTION_DAYS:-365}d
+      - -httpListenAddr=:8428
+      # A batch repeated after a crash must not count twice
+      - -dedup.minScrapeInterval=1ms
+    volumes:
+      - victoria-data:/storage
+    expose:
+      - "8428"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8428/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
 volumes:
   homelab-data:
     name: ${NEXORA_DATA_VOLUME:-homelab-os_homelab-data}
+  victoria-data:
+    name: ${NEXORA_METRICS_VOLUME:-homelab-os_victoria-data}

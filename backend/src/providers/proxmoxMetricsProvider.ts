@@ -15,9 +15,8 @@ import type {
   ServerSpec,
   ServerStatus,
 } from '../types';
-import type { HistoryPoint, HistoryRange, StatsHistoryPoint, ProviderDiagnostics } from './types';
-import { countMetrics, insertMetrics } from '../db/database';
-import { historyForServer, statsHistoryFor } from './history';
+import type { ProviderDiagnostics } from './types';
+import { countMetrics } from '../db/database';
 import { NotificationGenerator } from '../telemetry/notification-generator';
 import { uuid } from '../mock-data/servers';
 import { clamp, round } from '../telemetry/random';
@@ -642,9 +641,6 @@ export class ProxmoxMetricsProvider {
     }));
 
     const notifications = this.generator.generate(snapshots, now);
-    if (snapshots.length > 0) {
-      insertMetrics(snapshots);
-    }
     this.tickListeners.forEach((l) => l(snapshots));
     if (notifications.length > 0) this.notifListeners.forEach((l) => l(notifications));
   }
@@ -731,14 +727,6 @@ export class ProxmoxMetricsProvider {
       }
     }
     return result;
-  }
-
-  getHistory(serverId: string, range: HistoryRange): HistoryPoint[] {
-    return historyForServer(serverId, range);
-  }
-
-  getStatsHistory(range: HistoryRange): StatsHistoryPoint[] {
-    return statsHistoryFor(range, this.getServers());
   }
 
   getGlobalHealth(): GlobalHealth {

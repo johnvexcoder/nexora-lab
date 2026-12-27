@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { endpoints } from '@/api/endpoints';
-import type { ServerRuntime } from '@/types';
+import type { HistoryRange, ServerRuntime } from '@/types';
 
 export interface ServerServices {
   containers: Array<{ id: string; name: string; running: boolean; image: string; ports?: string[] }>;
@@ -43,7 +43,7 @@ export function useServerEvents(serverId: string, limit = 20) {
   return { events: data ?? [], refetch, isLoading };
 }
 
-export function useServerHistory(serverId: string, range: '15m' | '1h' | '6h' | '24h' = '1h') {
+export function useServerHistory(serverId: string, range: HistoryRange = '1h') {
   const { data, isLoading } = useQuery({
     queryKey: ['server-history', serverId, range],
     queryFn: () => endpoints.servers.history(serverId, range),

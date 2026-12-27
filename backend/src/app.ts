@@ -4,6 +4,7 @@ import { createRouter, type ApiContext } from './routes';
 import { createAuthRouter } from './auth/routes';
 import { createAdminRouter } from './admin/routes';
 import { createAgentRouter } from './routes/agent';
+import { createMetricsRouter, createPrometheusHandler } from './routes/metrics';
 import { securityHeaders } from './security/headers';
 import { mutationGuard } from './security/middleware';
 import { config } from './config';
@@ -72,11 +73,13 @@ export function createApp(ctx: ApiContext): Express {
   // Global mutation guard: CSRF + read-only/emergency/safe modes.
   app.use('/api', mutationGuard);
 
+  app.get('/metrics', createPrometheusHandler(ctx.metrics));
   app.get('/api/ping', (_req, res) => res.json({ pong: true, ts: Date.now() }));
 
   app.use('/api/auth', createAuthRouter());
   app.use('/api/admin', createAdminRouter());
   app.use('/api/agent', createAgentRouter());
+  app.use('/api/metrics', createMetricsRouter(ctx.metrics));
   app.use('/api', createRouter(ctx));
 
   // SPA-ish friendly 404 for unknown API routes.

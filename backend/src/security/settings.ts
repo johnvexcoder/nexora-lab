@@ -27,7 +27,7 @@ export const FEATURES: FeatureDef[] = [
   { id: 'proxmox_monitoring', label: 'Proxmox Monitoring', description: 'Hypervisor / VM metrics', group: 'infrastructure', supported: true, defaultEnabled: true },
   { id: 'gpu_monitoring', label: 'GPU Monitoring', description: 'GPU telemetry (unsupported yet)', group: 'infrastructure', supported: false, defaultEnabled: false },
   { id: 'ups_monitoring', label: 'UPS Monitoring', description: 'Battery/power telemetry (unsupported yet)', group: 'infrastructure', supported: false, defaultEnabled: false },
-  { id: 'prometheus_integration', label: 'Prometheus Integration', description: 'Prometheus scrape/query (unsupported yet)', group: 'integrations', supported: false, defaultEnabled: false },
+  { id: 'prometheus_integration', label: 'Prometheus Integration', description: 'Read metrics from an existing Prometheus (unsupported yet). Exporting to one works separately: set METRICS_EXPORT_TOKEN', group: 'integrations', supported: false, defaultEnabled: false },
   { id: 'uptime_kuma_integration', label: 'Uptime Kuma Integration', description: 'Status page ingestion — connectivity test supported, ingestion pending', group: 'integrations', supported: true, defaultEnabled: true },
   { id: 'telegram_notifications', label: 'Telegram Notifications', description: 'Telegram bot integration — connectivity test supported, alert delivery pending', group: 'notifications', supported: true, defaultEnabled: true },
   { id: 'email_notifications', label: 'Email Notifications', description: 'SMTP integration — connectivity test supported, alert delivery pending', group: 'notifications', supported: true, defaultEnabled: false },

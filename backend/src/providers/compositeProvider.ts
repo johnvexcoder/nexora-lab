@@ -1,4 +1,4 @@
-import type { MetricsProvider, TelemetryBroadcaster, ProviderDiagnostics, HistoryRange, DockerContainerInfo, DockerHostProfile } from './types';
+import type { MetricsProvider, TelemetryBroadcaster, ProviderDiagnostics, DockerContainerInfo, DockerHostProfile } from './types';
 import type { DockerMetricsProvider } from './dockerMetricsProvider';
 import type { ProxmoxMetricsProvider } from './proxmoxMetricsProvider';
 import type {
@@ -13,8 +13,6 @@ import type {
   ServerRuntime,
 } from '../types';
 import { round } from '../telemetry/random';
-import { insertMetrics } from '../db/database';
-import { statsHistoryFor } from './history';
 import { calculateHierarchicalLayout, applyLayout } from './hierarchicalLayout';
 import { getAgentServers, getAgentDockerHostProfiles } from './agentServers';
 import { reconcileServers } from './identity';
@@ -39,7 +37,7 @@ export class CompositeProvider implements MetricsProvider, TelemetryBroadcaster 
   onTick(listener: (snapshots: MetricSnapshot[]) => void): void {
     this.primary.onTick?.((snapshots) => {
       // Build a comprehensive snapshot list from ALL servers (Proxmox + Docker + Agent)
-      // This ensures agent-enriched data and agent servers get written to the metrics DB
+      // so agent-enriched data and agent servers reach the recorder and the live stream
       const allServers = this.getServers();
       const enrichedSnapshots: MetricSnapshot[] = allServers.map((s) => ({
         serverId: s.spec.id,
@@ -92,10 +90,6 @@ export class CompositeProvider implements MetricsProvider, TelemetryBroadcaster 
       const dockerSnap = this.docker?.getHostSnapshot();
       if (dockerSnap && !snapIds.has(dockerSnap.serverId)) {
         enrichedSnapshots.push(dockerSnap);
-      }
-
-      if (enrichedSnapshots.length > 0) {
-        insertMetrics(enrichedSnapshots);
       }
 
       listener(enrichedSnapshots);
@@ -314,14 +308,6 @@ export class CompositeProvider implements MetricsProvider, TelemetryBroadcaster 
       s.spec.name === id ||
       s.spec.hostname === id,
     );
-  }
-
-  getHistory(serverId: string, range: HistoryRange) {
-    return this.primary.getHistory(serverId, range);
-  }
-
-  getStatsHistory(range: HistoryRange) {
-    return statsHistoryFor(range, this.getServers());
   }
 
   getGlobalHealth(): GlobalHealth {

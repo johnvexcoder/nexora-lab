@@ -42,12 +42,13 @@ import { useClock } from '@/hooks/useClock';
 import { useNotifications } from '@/hooks/useNotifications';
 import { useTelemetry } from '@/hooks/useTelemetry';
 import { SEVERITY_META } from '@/lib/constants';
-import { routeUsesTimeRange, sectionFor } from '@/lib/navigation';
+import { routeShowsTimeRange, sectionFor } from '@/lib/navigation';
 import { cn, formatClock } from '@/lib/utils';
 import { useAuthStore } from '@/store/auth';
 import { useNotificationStore } from '@/store/notifications';
 import { useTheme, type ThemeAppearance, type ThemeDensity } from '@/store/theme';
-import { TIME_RANGES, useTimeRange } from '@/store/timeRange';
+import { useTimeRange } from '@/store/timeRange';
+import { useAvailableRanges } from '@/hooks/useMetrics';
 import { useUiStore } from '@/store/ui';
 import type { HistoryRange } from '@/types';
 import { DispatchModal } from './DispatchModal';
@@ -178,14 +179,16 @@ function TimeRangePicker() {
   const { pathname } = useLocation();
   const range = useTimeRange((s) => s.range);
   const setRange = useTimeRange((s) => s.setRange);
-  if (!routeUsesTimeRange(pathname)) return null;
+  const visible = routeShowsTimeRange(pathname);
+  const ranges = useAvailableRanges(visible);
+  if (!visible) return null;
 
   return (
     <Segmented<HistoryRange>
       label="Time range"
       value={range}
       onValueChange={setRange}
-      options={TIME_RANGES.map((r) => ({ value: r.value, label: r.label, title: r.long }))}
+      options={ranges.map((r) => ({ value: r.value, label: r.label, title: r.long }))}
       className="hidden sm:inline-flex"
     />
   );

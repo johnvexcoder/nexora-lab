@@ -20,6 +20,8 @@ import type {
   GlobalHealth,
   HistoryPoint,
   HistoryRange,
+  MetricsCatalog,
+  MetricsQueryResult,
   NetworkTopology,
   Notification,
   QuickAction,
@@ -53,7 +55,7 @@ export const endpoints = {
     list: () => api.get<ServerRuntime[]>('/servers'),
     detail: (id: string) => api.get<ServerRuntime>(`/servers/${id}`),
     history: (id: string, range: HistoryRange) =>
-      api.get<{ serverId: string; range: HistoryRange; points: HistoryPoint[] }>(
+      api.get<{ serverId: string; range: HistoryRange; stepMs: number; points: HistoryPoint[] }>(
         `/servers/${id}/history?range=${range}`,
       ),
   },
@@ -64,6 +66,11 @@ export const endpoints = {
   statsHistory: (range: HistoryRange) =>
     api.get<{ range: HistoryRange; points: StatsHistoryPoint[] }>(`/stats/history?range=${range}`),
   network: () => api.get<NetworkTopology>('/network'),
+
+  metrics: {
+    catalog: () => api.get<MetricsCatalog>('/metrics/catalog'),
+    query: (params: URLSearchParams) => api.get<MetricsQueryResult>(`/metrics/query?${params}`),
+  },
 
   notifications: {
     list: (limit = 30) => api.get<Notification[]>(`/notifications?limit=${limit}`),

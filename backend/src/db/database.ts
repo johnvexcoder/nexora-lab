@@ -22,6 +22,7 @@ export interface MetricRow {
   uptime_seconds: number;
   processes: number;
   status: string;
+  simulated: number;
 }
 
 export interface NotificationRow {
@@ -91,6 +92,32 @@ function migrate(database: Database.Database): void {
       status TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_metrics_server_ts ON metrics(server_id, ts);
+    CREATE INDEX IF NOT EXISTS idx_metrics_ts ON metrics(ts);
+
+    -- 5-minute averages and peaks, kept far longer than the raw samples.
+    -- Averages cover only samples taken while the host was up; NULL = not measured.
+    CREATE TABLE IF NOT EXISTS metrics_rollup (
+      server_id TEXT NOT NULL,
+      ts INTEGER NOT NULL,
+      n INTEGER NOT NULL,
+      up_n INTEGER NOT NULL,
+      cpu REAL, cpu_max REAL,
+      ram REAL, ram_max REAL,
+      disk REAL, disk_max REAL,
+      temp REAL, temp_max REAL,
+      net_down REAL, net_down_max REAL,
+      net_up REAL, net_up_max REAL,
+      load REAL, load_max REAL,
+      simulated INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (server_id, ts)
+    ) WITHOUT ROWID;
+
+    -- How far the VictoriaMetrics exporter has copied the tables above.
+    CREATE TABLE IF NOT EXISTS metrics_export (
+      target TEXT PRIMARY KEY,
+      last_id INTEGER NOT NULL,
+      last_ts INTEGER NOT NULL
+    );
 
     CREATE TABLE IF NOT EXISTS notifications (
       id TEXT PRIMARY KEY,
@@ -224,6 +251,11 @@ function migrate(database: Database.Database): void {
   `);
 
   // Incremental column migrations (safe on pre-existing databases).
+  const metricColumns = database.prepare('PRAGMA table_info(metrics)').all() as Array<{ name: string }>;
+  if (!metricColumns.some((c) => c.name === 'simulated')) {
+    database.exec('ALTER TABLE metrics ADD COLUMN simulated INTEGER NOT NULL DEFAULT 0');
+  }
+
   const userColumns = database.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
   const hasColumn = (name: string) => userColumns.some((c) => c.name === name);
   if (!hasColumn('email')) database.exec('ALTER TABLE users ADD COLUMN email TEXT');
@@ -302,24 +334,33 @@ function migrate(database: Database.Database): void {
   `);
 }
 
-/** Persist a batch of snapshots in one transaction. */
 let lastPruneAt = 0;
 
-export function insertMetrics(snapshots: MetricSnapshot[]): void {
+/** Raw samples are kept this long; older history lives in `metrics_rollup`. */
+export function rawRetentionMs(): number {
+  return Math.max(24, config.historyRetentionHours) * 3_600_000;
+}
+
+/**
+ * Persist a batch of snapshots in one transaction. Demo telemetry is flagged,
+ * so it can be told apart from (and never exported as) real history.
+ */
+export function insertMetrics(snapshots: MetricSnapshot[], simulated = config.mockMode): void {
   const database = getDb();
   const stmt = database.prepare(`
     INSERT INTO metrics
       (server_id, ts, cpu, ram_used_gb, ram_total_gb, disk_used_gb, disk_total_gb,
-       temp_c, net_up_mbps, net_down_mbps, load, uptime_seconds, processes, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       temp_c, net_up_mbps, net_down_mbps, load, uptime_seconds, processes, status, simulated)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
+  const flag = simulated ? 1 : 0;
   const tx = database.transaction((rows: MetricSnapshot[]) => {
     for (const s of rows) {
       stmt.run(
         s.serverId, s.timestamp, s.cpu, s.ramUsedGb, s.ramTotalGb,
         s.diskUsedGb, s.diskTotalGb, s.tempC, s.netUpMbps, s.netDownMbps,
-        s.load, s.uptimeSeconds, s.processes, s.status,
+        s.load, s.uptimeSeconds, s.processes, s.status, flag,
       );
     }
   });
@@ -330,30 +371,12 @@ export function insertMetrics(snapshots: MetricSnapshot[]): void {
   if (now - lastPruneAt > 3600_000) {
     lastPruneAt = now;
     try {
-      const retentionMs = Math.max(24, config.historyRetentionHours) * 3600 * 1000;
-      const cutoff = now - retentionMs;
-      database.prepare(`DELETE FROM metrics WHERE ts < ?`).run(cutoff);
+      database.prepare(`DELETE FROM metrics WHERE ts < ?`).run(now - rawRetentionMs());
+      database.prepare(`DELETE FROM metrics_rollup WHERE ts < ?`).run(now - config.historyRollupDays * 86_400_000);
     } catch {
       // ignore pruning errors during recovery/backup
     }
   }
-}
-
-export function queryMetrics(
-  serverId: string,
-  from: number,
-  to: number,
-  limit = 100_000,
-): MetricRow[] {
-  const database = getDb();
-  return database
-    .prepare(
-      `SELECT * FROM metrics
-       WHERE server_id = ? AND ts >= ? AND ts <= ?
-       ORDER BY ts ASC
-       LIMIT ?`,
-    )
-    .all(serverId, from, to, limit) as MetricRow[];
 }
 
 export function insertNotification(notification: NotificationRow): void {

@@ -5,6 +5,7 @@ import DashboardPage from '@/pages/DashboardPage';
 import ServersPage from '@/pages/ServersPage';
 import ServerDetailPage from '@/pages/ServerDetailPage';
 import WorkloadsPage from '@/pages/WorkloadsPage';
+import ExplorePage from '@/pages/ExplorePage';
 import AlertsPage from '@/pages/AlertsPage';
 import NetworkPage from '@/pages/NetworkPage';
 import SettingsPage from '@/pages/SettingsPage';
@@ -31,6 +32,7 @@ export default function App() {
             <Route path="/servers" element={<ServersPage />} />
             <Route path="/servers/:id" element={<ServerDetailPage />} />
             <Route path="/workloads" element={<WorkloadsPage />} />
+            <Route path="/explore" element={<ExplorePage />} />
             <Route path="/alerts" element={<AlertsPage />} />
             <Route path="/network" element={<NetworkPage />} />
             <Route

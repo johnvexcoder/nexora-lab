@@ -1,7 +1,8 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { createApp } from './app';
-import { Simulator, seedHistory } from './services/simulator';
+import { Simulator } from './services/simulator';
+import { seedDemoHistory } from './services/demoHistory';
 import { MockMetricsProvider } from './providers/mockMetricsProvider';
 import { ProxmoxMetricsProvider } from './providers/proxmoxMetricsProvider';
 import { DockerMetricsProvider } from './providers/dockerMetricsProvider';
@@ -12,7 +13,9 @@ import type { MetricsProvider, TelemetryBroadcaster } from './providers/types';
 import type { Notification } from './types';
 import { attachWebSocket } from './ws';
 import { config, validateProductionConfig } from './config';
-import { getDb, insertMetrics, queryMetrics, countMetrics } from './db/database';
+import { getDb, insertMetrics } from './db/database';
+import { purgeSimulatedMetrics } from './metrics/sqliteStore';
+import { startMetricsHistory } from './metrics/history';
 import { bootstrapSecurity } from './security/boot';
 import { startBackupScheduler } from './services/backupScheduler';
 import { notifyDispatcher } from './services/notifyDispatch';
@@ -48,18 +51,18 @@ async function bootstrap(): Promise<void> {
   let wsBroadcastNotifications = (items: Notification[]) => { pendingWsNotifications.push(items); };
 
   if (config.mockMode) {
-    // Pre-seed historical data so charts are populated from first boot.
-    if (countMetrics() < 1000) {
-      console.log('[nexora] seeding historical telemetry…');
-      const seeded = seedHistory({ insertMetrics, queryMetrics });
-      console.log(`[nexora] seeded ${seeded} history points`);
-    }
+    // Fill in demo history so charts are populated from first boot.
+    const seeded = seedDemoHistory();
+    if (seeded > 0) console.log(`[nexora] seeded ${seeded} demo history points`);
 
     const simulator = new Simulator();
     simulator.start();
     metrics = new MockMetricsProvider(simulator.engine);
     broadcaster = simulator;
   } else {
+    const purged = purgeSimulatedMetrics();
+    if (purged > 0) console.log(`[nexora] removed ${purged} simulated history points left over from demo mode`);
+
     const liveProviders: (MetricsProvider & TelemetryBroadcaster)[] = [];
 
     // 1. Proxmox Provider (Optional)
@@ -135,6 +138,9 @@ async function bootstrap(): Promise<void> {
     notifyDispatcher.dispatchNotifications(items);
   });
 
+  // Record every tick exactly once, whichever provider produced it.
+  broadcaster.onTick((snapshots) => insertMetrics(snapshots));
+
   // Detect server state transitions (online/offline/degraded) and notify.
   broadcaster.onTick((snapshots) => {
     notifyDispatcher.checkStateChanges(snapshots);
@@ -158,6 +164,7 @@ async function bootstrap(): Promise<void> {
     (items) => broadcastNotifications(items),
   );
 
+  startMetricsHistory();
   startBackupScheduler();
   startSslChecker();
   startUptimeKumaMonitor();

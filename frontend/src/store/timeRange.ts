@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { create } from 'zustand';
+import { routeUsesTimeRange } from '@/lib/navigation';
 import type { HistoryRange } from '@/types';
 
 export const TIME_RANGES: Array<{ value: HistoryRange; label: string; long: string }> = [
@@ -8,6 +9,10 @@ export const TIME_RANGES: Array<{ value: HistoryRange; label: string; long: stri
   { value: '1h', label: '1h', long: 'Last hour' },
   { value: '6h', label: '6h', long: 'Last 6 hours' },
   { value: '24h', label: '24h', long: 'Last 24 hours' },
+  { value: '7d', label: '7d', long: 'Last 7 days' },
+  { value: '30d', label: '30d', long: 'Last 30 days' },
+  { value: '90d', label: '90d', long: 'Last 90 days' },
+  { value: '1y', label: '1y', long: 'Last year' },
 ];
 
 const VALID = new Set<string>(TIME_RANGES.map((r) => r.value));
@@ -40,6 +45,7 @@ export const useTimeRange = create<TimeRangeState>((set) => ({
  */
 export function useTimeRangeUrlSync(): void {
   const [params, setParams] = useSearchParams();
+  const { pathname } = useLocation();
   const range = useTimeRange((s) => s.range);
   const setRange = useTimeRange((s) => s.setRange);
   const fromUrl = parseRange(params.get('range'));
@@ -59,4 +65,14 @@ export function useTimeRangeUrlSync(): void {
     setParams(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [range]);
+
+  // Arriving on a history view with a remembered range: put it in the link too
+  useEffect(() => {
+    const remembered = useTimeRange.getState().range;
+    if (!routeUsesTimeRange(pathname) || params.has('range') || remembered === DEFAULT_RANGE) return;
+    const next = new URLSearchParams(params);
+    next.set('range', remembered);
+    setParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
 }

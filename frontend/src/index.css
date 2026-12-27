@@ -149,11 +149,12 @@
     --crit: 244 75 68;     /* #F44B44 */
     --info: 92 156 255;    /* #5C9CFF */
 
-    --series-1: 52 211 153;
-    --series-2: 92 156 255;
-    --series-3: 245 165 36;
-    --series-4: 192 132 252;
-    --series-5: 244 114 182;
+    /* Checked for contrast and colour-blind separation in this order */
+    --series-1: 18 168 122;  /* #12A87A */
+    --series-2: 91 155 248;  /* #5B9BF8 */
+    --series-3: 210 142 5;   /* #D28E05 */
+    --series-4: 168 85 247;  /* #A855F7 */
+    --series-5: 236 95 144;  /* #EC5F90 */
 
     --brand-cyan: 34 211 238;
     --brand-electric-blue: 37 99 235;
@@ -183,6 +184,12 @@
     --warn: 202 128 4;
     --crit: 220 38 38;
     --info: 37 99 235;
+
+    --series-1: 5 150 105;   /* #059669 */
+    --series-2: 47 134 234;  /* #2F86EA */
+    --series-3: 184 116 0;   /* #B87400 */
+    --series-4: 124 58 237;  /* #7C3AED */
+    --series-5: 214 68 127;  /* #D6447F */
   }
 
   [data-density='compact'] {

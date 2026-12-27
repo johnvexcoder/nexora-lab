@@ -33,6 +33,18 @@ export const config = {
   cookieSecure: bool(process.env.COOKIE_SECURE, false),
   telemetryIntervalMs: int(process.env.TELEMETRY_INTERVAL_MS, 2000),
   historyRetentionHours: int(process.env.HISTORY_RETENTION_HOURS, 24),
+  /** How long the 5-minute rollups stay in SQLite. */
+  historyRollupDays: int(process.env.HISTORY_ROLLUP_DAYS, 30),
+  /** Optional long-term store. SQLite stays the source for the last 24 hours. */
+  victoriaMetrics: {
+    url: (process.env.VICTORIAMETRICS_URL ?? '').trim().replace(/\/+$/, ''),
+    username: process.env.VICTORIAMETRICS_USERNAME ?? '',
+    password: process.env.VICTORIAMETRICS_PASSWORD ?? '',
+    /** Must match the server's -retentionPeriod; decides which ranges the UI offers. */
+    retentionDays: int(process.env.METRICS_RETENTION_DAYS, 365),
+  },
+  /** Bearer token that enables the Prometheus /metrics endpoint. Empty = off. */
+  metricsExportToken: (process.env.METRICS_EXPORT_TOKEN ?? '').trim(),
   proxmox: {
     host: process.env.PROXMOX_HOST ?? '',
     tokenId: process.env.PROXMOX_TOKEN_ID ?? '',
@@ -81,6 +93,15 @@ export function validateProductionConfig(): void {
     } catch { ok = false; }
     if (!ok) errors.push('AGENT_TLS_PUBLIC_URL must be an https://host[:port] origin without a path');
   }
+  if (config.victoriaMetrics.url) {
+    let ok = false;
+    try {
+      const u = new URL(config.victoriaMetrics.url);
+      ok = (u.protocol === 'http:' || u.protocol === 'https:') && !u.search && !u.hash && !u.username && !u.password;
+    } catch { ok = false; }
+    if (!ok) errors.push('VICTORIAMETRICS_URL must be an http(s) URL without credentials; use VICTORIAMETRICS_USERNAME and VICTORIAMETRICS_PASSWORD');
+  }
+  if (config.metricsExportToken && config.metricsExportToken.length < 24) errors.push('METRICS_EXPORT_TOKEN must contain at least 24 characters');
   if (config.demoResetAdmin && config.deploymentProfile !== 'development') {
     errors.push('DEMO_RESET_ADMIN is only allowed with DEPLOYMENT_PROFILE=development');
   }

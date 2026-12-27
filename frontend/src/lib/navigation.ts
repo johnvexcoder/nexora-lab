@@ -1,4 +1,4 @@
-import { BellRing, Boxes, LayoutDashboard, Network, Server, Settings, type LucideIcon } from 'lucide-react';
+import { BellRing, Boxes, ChartLine, LayoutDashboard, Network, Server, Settings, type LucideIcon } from 'lucide-react';
 
 export interface NavItem {
   to: string;
@@ -24,6 +24,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: '/', label: 'Overview', icon: LayoutDashboard, chord: 'o', end: true, hint: 'Fleet health at a glance' },
       { to: '/servers', label: 'Fleet', icon: Server, chord: 'f', hint: 'Hosts, hypervisors and appliances' },
       { to: '/workloads', label: 'Workloads', icon: Boxes, chord: 'w', hint: 'VMs, LXC and containers' },
+      { to: '/explore', label: 'Metrics', icon: ChartLine, chord: 'm', hint: 'Compare hosts over time' },
       { to: '/network', label: 'Topology', icon: Network, chord: 't', hint: 'Live network map' },
     ],
   },
@@ -48,5 +49,10 @@ export function sectionFor(pathname: string): NavItem | undefined {
 
 /** Routes whose content reads the global time range. */
 export function routeUsesTimeRange(pathname: string): boolean {
+  return pathname === '/explore' || routeShowsTimeRange(pathname);
+}
+
+/** Routes where the top bar carries the picker; the explorer has its own. */
+export function routeShowsTimeRange(pathname: string): boolean {
   return /^\/servers\/[^/]+$/.test(pathname);
 }

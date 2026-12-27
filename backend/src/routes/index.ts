@@ -1,7 +1,9 @@
 import { Router, type Request, type Response } from 'express';
 import type { MetricsProvider } from '../providers/types';
 import { MockNotificationsProvider } from '../providers/mockNotificationsProvider';
-import type { HistoryRange } from '../providers/types';
+import { isHistoryRange } from '../metrics/grid';
+import { fleetHistory, hostHistory } from '../metrics/history';
+import { victoriaEnabled, victoriaStatus } from '../metrics/victoria';
 import type { ServerRuntime } from '../types';
 import { config } from '../config';
 import { NETWORK_NODE_ICONS } from '../mock-data/network';
@@ -16,8 +18,6 @@ export interface ApiContext {
   metrics: MetricsProvider;
   notifications: MockNotificationsProvider;
 }
-
-const RANGES: HistoryRange[] = ['15m', '1h', '6h', '24h'];
 
 function stripSensors(server: ServerRuntime): ServerRuntime {
   return { ...server, sensors: applySensorFlags(server.sensors) };
@@ -44,6 +44,7 @@ export function createRouter(ctx: ApiContext): Router {
       lastPollError: metrics.getLastPollError?.() ?? null,
       diagnostics: metrics.getDiagnostics?.() ?? null,
       bootStats: metrics.getBootStats(),
+      metricsStore: victoriaEnabled() ? { kind: 'victoriametrics', ...victoriaStatus() } : { kind: 'local' },
       timestamp: Date.now(),
     });
   });
@@ -62,12 +63,17 @@ export function createRouter(ctx: ApiContext): Router {
     return res.json(stripSensors(server));
   });
 
-  router.get('/servers/:id/history', requireAuthOrGuest('servers.view', 'serverStatus'), (req: Request, res: Response) => {
-    const range = (req.query.range as HistoryRange) ?? '1h';
-    if (!RANGES.includes(range)) return res.status(400).json({ error: 'Invalid range' });
+  router.get('/servers/:id/history', requireAuthOrGuest('servers.view', 'serverStatus'), async (req: Request, res: Response, next) => {
+    const range = req.query.range ?? '1h';
+    if (!isHistoryRange(range)) return res.status(400).json({ error: 'Invalid range' });
     const server = metrics.getServer(req.params.id);
     if (!server) return res.status(404).json({ error: 'Server not found' });
-    return res.json({ serverId: req.params.id, range, points: metrics.getHistory(req.params.id, range) });
+    try {
+      // History is stored under the canonical id, not the alias in the URL
+      return res.json({ serverId: req.params.id, range, ...(await hostHistory(server.spec.id, range)) });
+    } catch (err) {
+      return next(err);
+    }
   });
 
   router.get('/health/global', requireAuthOrGuest('dashboard.view', 'cpu'), (_req: Request, res: Response) => {
@@ -78,10 +84,16 @@ export function createRouter(ctx: ApiContext): Router {
     res.json(metrics.getQuickStats());
   });
 
-  router.get('/stats/history', requireAuthOrGuest('dashboard.view', 'cpu'), (req: Request, res: Response) => {
-    const range = (req.query.range as HistoryRange) ?? '15m';
-    if (!RANGES.includes(range)) return res.status(400).json({ error: 'Invalid range' });
-    res.json({ range, points: metrics.getStatsHistory(range) });
+  router.get('/stats/history', requireAuthOrGuest('dashboard.view', 'cpu'), async (req: Request, res: Response, next) => {
+    const range = req.query.range ?? '15m';
+    if (!isHistoryRange(range)) return res.status(400).json({ error: 'Invalid range' });
+    try {
+      const servers = metrics.getServers();
+      const containers = servers.reduce((total, s) => total + s.spec.profile.containers, 0);
+      return res.json({ range, points: await fleetHistory(servers.map((s) => s.spec.id), containers, range) });
+    } catch (err) {
+      return next(err);
+    }
   });
 
   router.get('/network', requireAuthOrGuest('dashboard.view', 'ipAddresses'), (_req: Request, res: Response) => {

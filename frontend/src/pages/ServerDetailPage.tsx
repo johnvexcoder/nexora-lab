@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Activity, Box, Check, Copy, RefreshCw } from 'lucide-react';
+import { Activity, Box, ChartLine, Check, Copy, RefreshCw } from 'lucide-react';
 import { MetricChart, METRIC_DEFS } from '@/components/charts/MetricChart';
 import { HardwareTelemetry } from '@/components/hardware/HardwareTelemetry';
 import { HostTable } from '@/components/fleet/HostTable';
@@ -20,7 +20,7 @@ import { formatCapacity, formatRate, formatUptimeShort, toHostRows, toneFor, TON
 import { relativeTime, cn } from '@/lib/utils';
 import { SEVERITY_META } from '@/lib/constants';
 import type { MetricKey, Notification } from '@/types';
-import { useTimeRange } from '@/store/timeRange';
+import { TIME_RANGES, useTimeRange } from '@/store/timeRange';
 
 const STALE_AFTER_MS = 30_000;
 const STATUS_LABEL = { online: 'Online', degraded: 'Degraded', offline: 'Offline' } as const;
@@ -158,12 +158,28 @@ export default function ServerDetailPage() {
           <h2 id="metrics-title" className="eyebrow">
             Metrics
           </h2>
-          <span className="text-xs text-text-muted">Last {range} · change the window in the top bar</span>
+          <span className="text-xs text-text-muted">{TIME_RANGES.find((r) => r.value === range)?.long} · change the window in the top bar</span>
         </div>
         <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
           {charts.map((key) => (
-            <Panel key={key} title={METRIC_DEFS[key].label} meta={currentValue(key, row)} bodyClassName="px-2 pt-1 pb-2">
-              <MetricChart server={server} metric={key} range={range} height={168} bare />
+            <Panel
+              key={key}
+              title={METRIC_DEFS[key].label}
+              meta={currentValue(key, row)}
+              bodyClassName="px-2 pt-1 pb-2"
+              actions={
+                <Tooltip content="Compare in Metrics">
+                  <Link
+                    to={`/explore?metric=${key}&hosts=${encodeURIComponent(encodeURIComponent(spec.id))}&range=${range}`}
+                    aria-label={`Compare ${METRIC_DEFS[key].label.toLowerCase()} in Metrics`}
+                    className="flex size-6 items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <ChartLine className="size-3.5" />
+                  </Link>
+                </Tooltip>
+              }
+            >
+              <MetricChart server={server} metric={key} range={range} height={168} />
             </Panel>
           ))}
         </div>

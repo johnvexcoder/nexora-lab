@@ -10,37 +10,16 @@ import type {
   ServerRuntime,
 } from '../types';
 
-export interface HistoryPoint {
-  ts: number;
-  cpu: number;
-  ram: number; // %
-  disk: number; // %
-  temp: number; // °C
-  netUp: number; // Mb/s
-  netDown: number; // Mb/s
-  load: number;
-}
-
-export type HistoryRange = '15m' | '1h' | '6h' | '24h';
-
-export interface StatsHistoryPoint {
-  ts: number;
-  cpu: number;
-  mem: number;
-  network: number;
-  containers: number;
-}
-
 /**
  * The full contract every metrics provider (mock or real Proxmox) must
  * implement. Routes only ever depend on this — swapping the source never
- * touches the API surface or the frontend.
+ * touches the API surface or the frontend. History is not a provider concern:
+ * whatever a provider emits is recorded once (see index.ts) and read back
+ * through `metrics/history`.
  */
 export interface MetricsProvider {
   getServers(): ServerRuntime[];
   getServer(id: string): ServerRuntime | undefined;
-  getHistory(serverId: string, range: HistoryRange): HistoryPoint[];
-  getStatsHistory(range: HistoryRange): StatsHistoryPoint[];
   getGlobalHealth(): GlobalHealth;
   getQuickStats(): QuickStat[];
   getNetwork(): { nodes: NetworkNode[]; links: NetworkLink[] };

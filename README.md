@@ -18,6 +18,8 @@ A self-hosted infrastructure operations dashboard for a homelab: live host metri
 ## What it does
 
 - React dashboard with real-time WebSocket updates, history charts, alerts and topology.
+- Metrics explorer: compare hosts over any window, against the period before, with averages or peaks.
+- 30 days of history built in, years with the optional VictoriaMetrics container, and a Prometheus `/metrics` export. See [Long-term metrics](PRODUCTION.md#long-term-metrics).
 - Agent telemetry, plus optional direct Proxmox API integration.
 - Local administrator bootstrap, role-based permissions, sessions, TOTP and recovery tools.
 - SQLite persistence, online database backups, configuration snapshots, and offline recovery CLI.

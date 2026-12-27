@@ -1,7 +1,6 @@
-import type { MetricsProvider, TelemetryBroadcaster, ProviderDiagnostics, HistoryRange, DockerContainerInfo, DockerHostProfile } from './types';
+import type { MetricsProvider, TelemetryBroadcaster, ProviderDiagnostics, DockerContainerInfo, DockerHostProfile } from './types';
 import type { BootStats, ClusterInfo, GlobalHealth, MetricSnapshot, NetworkLink, NetworkNode, Notification, QuickStat, ServerRuntime } from '../types';
 import { getAgentServers, getAgentDockerHostProfiles } from './agentServers';
-import { statsHistoryFor, historyForServer } from './history';
 import { getNetworkBandwidth } from '../services/networkBandwidth';
 import { NotificationGenerator } from '../telemetry/notification-generator';
 import { calculateHierarchicalLayout, applyLayout } from './hierarchicalLayout';
@@ -82,14 +81,6 @@ export class AgentMetricsProvider implements MetricsProvider, TelemetryBroadcast
       s.spec.name === id ||
       s.spec.hostname === id,
     );
-  }
-
-  getHistory(serverId: string, range: HistoryRange) {
-    return historyForServer(serverId, range);
-  }
-
-  getStatsHistory(range: HistoryRange) {
-    return statsHistoryFor(range, this.getServers());
   }
 
   getGlobalHealth(): GlobalHealth {

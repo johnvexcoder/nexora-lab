@@ -8,6 +8,7 @@
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import type { MetricSnapshot } from '../types';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,6 +19,8 @@ let provider: {
   start: () => Promise<void>;
   stop: () => void;
   getServers: () => any[];
+  poll: () => Promise<void>;
+  onTick: (listener: (snapshots: MetricSnapshot[]) => void) => void;
 };
 
 before(async () => {
@@ -34,6 +37,8 @@ before(async () => {
     start: () => Promise<void>;
     stop: () => void;
     getServers: () => any[];
+    poll: () => Promise<void>;
+    onTick: (listener: (snapshots: MetricSnapshot[]) => void) => void;
     api: (path: string) => Promise<unknown>;
   };
 
@@ -89,7 +94,13 @@ describe('ProxmoxMetricsProvider offline-node resilience', () => {
     assert.ok(Number.isFinite(offline.spec.ramTotalGb), `ramTotalGb must be finite, got ${offline.spec.ramTotalGb}`);
     assert.ok(Number.isFinite(offline.spec.diskTotalGb), `diskTotalGb must be finite, got ${offline.spec.diskTotalGb}`);
 
-    const { countMetrics } = await import('../db/database');
-    assert.ok(countMetrics() > 0, 'metrics should have been persisted');
+    // Recording is wired in index.ts: whatever a tick carries must be storable
+    const { countMetrics, insertMetrics } = await import('../db/database');
+    const ticks: MetricSnapshot[][] = [];
+    provider.onTick((snapshots) => ticks.push(snapshots));
+    await provider.poll();
+    assert.equal(ticks.length, 1);
+    insertMetrics(ticks[0]);
+    assert.equal(countMetrics(), 2, 'one row per node, the offline one included');
   });
 });
