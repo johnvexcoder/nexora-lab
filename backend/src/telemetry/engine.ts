@@ -13,6 +13,8 @@ export class TelemetryEngine {
   private tickCount = 0;
   /** simulated sensor read failures: serverId -> kind -> unavailable until (ts) */
   private sensorFailures = new Map<string, Map<SensorKind, number>>();
+  /** Hosts someone switched off or restarted, until when. */
+  readonly outages = new Map<string, number>();
 
   constructor() {
     for (const spec of SERVER_SPECS) {
@@ -59,6 +61,15 @@ export class TelemetryEngine {
     };
   }
 
+  /** Down by itself, or because the host it runs on is. */
+  private isDown(spec: ServerSpec, now: number): boolean {
+    const until = this.outages.get(spec.id);
+    if (until !== undefined && until > now) return true;
+    if (until !== undefined) this.outages.delete(spec.id);
+    const parent = spec.parentId ? this.servers.get(spec.parentId) : undefined;
+    return parent !== undefined && this.isDown(parent.spec, now);
+  }
+
   /**
    * Advance the simulation one step (called every TELEMETRY_INTERVAL_MS).
    * Returns one snapshot per server.
@@ -74,6 +85,14 @@ export class TelemetryEngine {
       const p = spec.profile;
       const r = Math.random;
       const phase = t * 0.08 + this.hash(spec.id);
+
+      if (this.isDown(spec, Date.now())) {
+        Object.assign(srv, { status: 'offline', reachability: 'unreachable', health: 0, load: 0, cpu: 0, ramUsedGb: 0, netUpMbps: 0, netDownMbps: 0, processes: 0, uptimeSeconds: 0 });
+        srv.sensors = srv.sensors.map((s) => ({ ...s, value: null, available: false }));
+        continue;
+      }
+      // Just back: healthy at once, with everything else starting from zero
+      if (srv.uptimeSeconds === 0 && srv.status === 'offline') srv.health = 96;
 
       // --- CPU: smooth organic wave + noise ----------------------------------
       const wave = (smoothNoise(t * 0.015, phase) * 2 - 1) * p.cpuAmplitude;

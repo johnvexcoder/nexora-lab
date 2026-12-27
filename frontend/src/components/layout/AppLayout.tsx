@@ -1,5 +1,7 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
+import { queryClient } from '@/api/queryClient';
+import { retryWsNow } from '@/api/ws';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
 import { RecoveryBanner } from './RecoveryBanner';
@@ -7,8 +9,10 @@ import { BottomNav } from './BottomNav';
 import { ShortcutsDialog } from './ShortcutsDialog';
 import { CommandPalette } from '@/components/search/CommandPalette';
 import { NotificationToasts } from '@/components/notifications/NotificationToasts';
+import { ActionDialog } from '@/components/operate/ActionDialog';
 import { TooltipProvider } from '@/components/ui/primitives';
 import { useGlobalShortcuts } from '@/hooks/useGlobalShortcuts';
+import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/store/auth';
 import { useTimeRangeUrlSync } from '@/store/timeRange';
 
@@ -23,6 +27,8 @@ export function AppLayout() {
   const bootstrap = useAuthStore((s) => s.bootstrap);
   const location = useLocation();
   const isDashboard = location.pathname === '/';
+  // Somebody's own dashboard uses the room there is
+  const isBoard = /^\/boards\/./.test(location.pathname);
 
   useGlobalShortcuts();
   useTimeRangeUrlSync();
@@ -30,6 +36,16 @@ export function AppLayout() {
   useEffect(() => {
     if (status === 'loading') void bootstrap();
   }, [status, bootstrap]);
+
+  // Right after signing in, ask again for what was refused before
+  const was = useRef(status);
+  useEffect(() => {
+    if (was.current === 'anonymous' && status === 'authenticated') {
+      void queryClient.invalidateQueries();
+      retryWsNow();
+    }
+    was.current = status;
+  }, [status]);
 
   return (
     <TooltipProvider delayDuration={350} skipDelayDuration={150}>
@@ -43,19 +59,20 @@ export function AppLayout() {
         <Topbar />
         <RecoveryBanner />
 
+        {/* relative: hidden inputs and labels in it must scroll with it, not make the document taller */}
         <main
           id="main-content"
           tabIndex={-1}
           className={
             isDashboard
-              ? 'min-h-0 flex-1 overflow-hidden'
-              : 'min-h-0 flex-1 overflow-y-auto overflow-x-hidden'
+              ? 'relative min-h-0 flex-1 overflow-hidden'
+              : 'relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden'
           }
         >
           {isDashboard ? (
             <Outlet />
           ) : (
-            <div className="mx-auto w-full max-w-[1440px] px-4 py-5 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:px-6 lg:pb-8">
+            <div className={cn('mx-auto w-full px-4 py-5 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:px-6 lg:pb-8', isBoard ? 'max-w-[2200px]' : 'max-w-[1440px]')}>
               <Outlet />
             </div>
           )}
@@ -68,6 +85,7 @@ export function AppLayout() {
       <CommandPalette />
       <ShortcutsDialog />
       <NotificationToasts />
+      <ActionDialog />
     </div>
     </TooltipProvider>
   );

@@ -7,7 +7,10 @@ import { getBoolSetting } from '../security/settings';
 import { config } from '../config';
 import { applySensorFlags } from '../security/features';
 import { guestScopeIncludes } from '../security/middleware';
+import { wallByCookie } from '../boards/walls';
 import { agentStreams, STREAM_PATH } from '../services/agentStream';
+import { handleTerminalUpgrade, TERMINAL_PATH } from '../operate/terminal';
+import { roleHasPermission } from '../security/permissions';
 
 /**
  * Heartbeat tuning. The liveness check uses an APP-LEVEL ping/pong exchanged as
@@ -34,6 +37,8 @@ type PushMessage =
   | { type: 'telemetry'; data: MetricSnapshot[] }
   | { type: 'notifications'; data: Notification[] }
   | { type: 'alerts'; data: Record<string, never> }
+  | { type: 'operate'; data: Record<string, never> }
+  | { type: 'boards'; data: Record<string, never> }
   | { type: 'ping'; data: { ts: number } };
 
 /**
@@ -42,6 +47,8 @@ type PushMessage =
  *   { type: 'telemetry', data: MetricSnapshot[] }
  *   { type: 'notifications', data: Notification[] }
  *   { type: 'alerts', data: {} }     → something about alerts changed, fetch it
+ *   { type: 'operate', data: {} }    → the same for actions, runbooks and updates
+ *   { type: 'boards', data: {} }     → the same for dashboards, wallboards and the status page
  *   { type: 'ping', data: { ts } }   → clients reply { type: 'pong' }
  *
  * Connections are closed GRACEFULLY (close frame + FIN) on timeout so proxies
@@ -53,10 +60,12 @@ export interface WsHandles {
    *  that bypass the Proxmox notification pipeline). */
   broadcastNotifications(notifications: Notification[]): void;
   broadcastAlertsChanged(): void;
+  broadcastOperateChanged(): void;
+  broadcastBoardsChanged(): void;
 }
 
 export function attachWebSocket(httpServer: HttpServer, broadcaster: TelemetryBroadcaster): WsHandles {
-  // One upgrade router for both WebSocket endpoints: a ws server attached
+  // One upgrade router for all WebSocket endpoints: a ws server attached
   // with { server, path } rejects every upgrade for any other path.
   const wss = new WebSocketServer({
     noServer: true,
@@ -72,7 +81,7 @@ export function attachWebSocket(httpServer: HttpServer, broadcaster: TelemetryBr
       }
       const ctx = loadSessionByCookieHeader(info.req.headers.cookie);
       const guest = getBoolSetting('access.guest.enabled');
-      if (ctx || guest) {
+      if (ctx || guest || wallByCookie(info.req.headers.cookie)) {
         (info.req as RequestWithAuth).auth = ctx?.user ?? null;
         done(true);
         return;
@@ -84,6 +93,7 @@ export function attachWebSocket(httpServer: HttpServer, broadcaster: TelemetryBr
     const path = (req.url ?? '').split('?')[0];
     if (path === '/ws') wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
     else if (path === STREAM_PATH) agentStreams.handleUpgrade(req, socket, head);
+    else if (path === TERMINAL_PATH) handleTerminalUpgrade(req, socket, head);
     else socket.destroy();
   });
   const clients = new Set<WsClient>();
@@ -132,6 +142,8 @@ export function attachWebSocket(httpServer: HttpServer, broadcaster: TelemetryBr
     wss,
     broadcastNotifications: (notifications: Notification[]) => broadcast(clients, { type: 'notifications', data: notifications }),
     broadcastAlertsChanged: () => broadcast(clients, { type: 'alerts', data: {} }),
+    broadcastOperateChanged: () => broadcast(clients, { type: 'operate', data: {} }),
+    broadcastBoardsChanged: () => broadcast(clients, { type: 'boards', data: {} }),
   };
 }
 
@@ -147,12 +159,17 @@ function broadcast(clients: Set<WsClient>, message: PushMessage): void {
   const membersOnly = (message.type === 'notifications' || message.type === 'alerts') && !guestScopeIncludes('notifications');
   for (const client of clients) {
     const session = loadSessionByCookieHeader(client.cookie);
-    if (!session && (client.user || !getBoolSetting('access.guest.enabled'))) {
+    // Somebody who signs out doesn't turn into a screen or a guest
+    const screen = !session && !client.user && wallByCookie(client.cookie) !== null;
+    if (!session && !screen && (client.user || !getBoolSetting('access.guest.enabled'))) {
       client.socket.close(1008, 'Session expired or revoked');
       clients.delete(client);
       continue;
     }
-    if (membersOnly && !session) continue;
+    // Screens are told that alerts changed, not what people are told about them
+    if (membersOnly && !session && !(screen && message.type === 'alerts')) continue;
+    if (message.type === 'boards' && !session && !screen) continue;
+    if (message.type === 'operate' && !(session && roleHasPermission(session.user.role, 'runbooks.view'))) continue;
     if (client.socket.bufferedAmount > 1024 * 1024) {
       client.socket.terminate();
       clients.delete(client);

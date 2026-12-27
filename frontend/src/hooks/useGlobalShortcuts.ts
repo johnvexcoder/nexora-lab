@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { NAV_ITEMS } from '@/lib/navigation';
+import { useAuthStore } from '@/store/auth';
 import { useUiStore } from '@/store/ui';
 
 const CHORD_TIMEOUT_MS = 900;
@@ -55,7 +56,7 @@ export function useGlobalShortcuts(): void {
       if (chordAt && Date.now() - chordAt < CHORD_TIMEOUT_MS) {
         chordAt = 0;
         const item = NAV_ITEMS.find((n) => n.chord === e.key.toLowerCase());
-        if (item) {
+        if (item && (!item.permission || useAuthStore.getState().has(item.permission))) {
           e.preventDefault();
           navigate(item.to);
         }

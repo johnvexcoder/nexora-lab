@@ -26,12 +26,19 @@ import { startAlerts } from './alerts/engine';
 import { onAlertsChanged } from './alerts/changes';
 import { prepareRules } from './alerts/store';
 import { seedDemoIncidents } from './services/demoAlerts';
+import { seedDemoOperations } from './services/demoOperations';
 import { registerNotificationBus } from './services/notificationBus';
 import { startSslChecker } from './services/sslChecker';
 import { startUptimeKumaMonitor } from './services/uptimeKumaMonitor';
 import { startNetworkBandwidth } from './services/networkBandwidth';
 import { createAgentTlsServer } from './services/agentTls';
 import { pruneEnrollmentTokens } from './services/agentEnrollment';
+import { onOperateChanged } from './operate/changes';
+import { useEngine as useDemoEngine } from './operate/demo';
+import { startOperate } from './operate';
+import { onBoardsChanged } from './boards/changes';
+import { startStatusPage } from './boards/status';
+import { prepareBoards } from './services/demoBoards';
 
 async function bootstrap(): Promise<void> {
   validateProductionConfig();
@@ -67,6 +74,7 @@ async function bootstrap(): Promise<void> {
     const simulator = new Simulator();
     simulator.onTick((snapshots) => emitDemoLogs(snapshots));
     simulator.start();
+    useDemoEngine(simulator.engine);
     metrics = new MockMetricsProvider(simulator.engine);
     broadcaster = simulator;
   } else {
@@ -158,7 +166,7 @@ async function bootstrap(): Promise<void> {
   const app = createApp({ metrics, notifications });
   const server = http.createServer(app);
 
-  const { broadcastNotifications, broadcastAlertsChanged } = attachWebSocket(server, broadcaster);
+  const { broadcastNotifications, broadcastAlertsChanged, broadcastOperateChanged, broadcastBoardsChanged } = attachWebSocket(server, broadcaster);
   wsBroadcastNotifications = broadcastNotifications;
 
   // Flush any Docker notifications that arrived before the WS handle was ready.
@@ -175,10 +183,16 @@ async function bootstrap(): Promise<void> {
     if (incidents > 0) console.log(`[nexora] seeded ${incidents} demo incidents`);
   }
   onAlertsChanged(broadcastAlertsChanged);
+  onOperateChanged(broadcastOperateChanged);
+  onBoardsChanged(broadcastBoardsChanged);
 
   startMetricsHistory();
   startLogStore();
   startAlerts(metrics);
+  startOperate(metrics);
+  if (config.mockMode) seedDemoOperations(metrics);
+  await prepareBoards(metrics);
+  startStatusPage(metrics);
   startBackupScheduler();
   startSslChecker();
   startUptimeKumaMonitor();

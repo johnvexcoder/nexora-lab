@@ -21,6 +21,8 @@ import { listUsers, getUserById, createUser, updateUser, deleteUser } from '../s
 import { ROLES, type Role } from '../security/permissions';
 import { createBackup, listBackups, deleteBackup } from '../services/backups';
 import { backupStatus } from '../services/backupScheduler';
+import { operatorInfo } from '../operate/hosts';
+import { acceptKey } from '../operate/operators';
 import { captureSnapshot, listSnapshots, getSnapshot, deleteSnapshot, restoreSnapshot } from '../services/snapshots';
 import {
   listIntegrations,
@@ -82,6 +84,10 @@ const WRITABLE_SETTINGS = new Set([
   'backup.retentionMonthly',
   'backup.hour',
   'backup.minute',
+  'terminal.record',
+  'terminal.recordingDays',
+  'terminal.idleMinutes',
+  'updates.autoCheck',
 ]);
 
 function normalizeSettingValue(key: string, value: unknown): string | null {
@@ -574,7 +580,7 @@ export function createAdminRouter(): Router {
     const db = getDb();
     const rows = db.prepare('SELECT * FROM agents ORDER BY created_at DESC').all() as Array<Record<string, unknown>>;
     // The key hash stays server-side: nothing in the UI needs it.
-    res.json({ agents: rows.map(({ api_key_hash: _hash, ...r }) => ({ ...r, stream: agentStreams.status(String(r.id)) })) });
+    res.json({ agents: rows.map(({ api_key_hash: _hash, ...r }) => ({ ...r, stream: agentStreams.status(String(r.id)), operator: operatorInfo(String(r.id)) })) });
   });
 
   // Agent PKI facts for the enrollment UI (the CA fingerprint lets an
@@ -618,6 +624,16 @@ export function createAdminRouter(): Router {
       return;
     }
     audit({ ts: Date.now(), userId: user.id, username: user.username, role: user.role, ip: req.ip, userAgent: req.headers['user-agent'], action: 'agent.enrollment_token_revoked', target: String(req.params.id), result: 'success' });
+    res.json({ ok: true });
+  });
+
+  // The host shows another identity than the first time, and somebody has
+  // compared the new one with what `nexora-agent operator status` says there.
+  router.post('/agents/:id/accept-key', requireAuth, checkDemoRestriction, requirePermission('settings.manage'), (req: Request, res: Response) => {
+    if (!acceptKey(String(req.params.id), String(req.body?.fingerprint ?? ''), req.auth!.user)) {
+      res.status(409).json({ error: 'wrong_state', message: 'The host shows yet another identity now. Reload and compare again.' });
+      return;
+    }
     res.json({ ok: true });
   });
 

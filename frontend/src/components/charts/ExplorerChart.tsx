@@ -48,7 +48,7 @@ export function ExplorerChart({
   hosts: PlottedHost[];
   /** Name each line at its end; needs horizontal room. */
   directLabels: boolean;
-  height: number;
+  height: number | '100%';
   label: string;
   highlight?: string | null;
   onSelectRange?: (from: number, to: number) => void;

@@ -3,7 +3,7 @@
  *
  * Node can parse certificates (crypto.X509Certificate) but has no API to
  * create them, and the agent PKI only ever needs one shape: an ECDSA P-384
- * issuer signing a CA, server or client certificate. This module DER-encodes
+ * issuer signing a CA, server, client or command certificate. This module DER-encodes
  * exactly that, so no third-party crypto dependency is needed. Keys, hashing
  * and signatures all come from node:crypto.
  */
@@ -78,6 +78,7 @@ const OID = {
   extKeyUsage: '2.5.29.37',
   serverAuth: '1.3.6.1.5.5.7.3.1',
   clientAuth: '1.3.6.1.5.5.7.3.2',
+  codeSigning: '1.3.6.1.5.5.7.3.3',
 };
 
 function name(commonName: string): Buffer {
@@ -103,7 +104,10 @@ export function keyIdentifier(spki: Buffer): Buffer {
   return crypto.createHash('sha1').update(spki).digest();
 }
 
-export type CertProfile = 'ca' | 'server' | 'client';
+/** `command` signs what an agent's operator is asked to do. */
+export type CertProfile = 'ca' | 'server' | 'client' | 'command';
+
+const PURPOSE = { server: OID.serverAuth, client: OID.clientAuth, command: OID.codeSigning };
 
 export interface IssueOptions {
   profile: CertProfile;
@@ -136,8 +140,8 @@ export function issueCertificate(opts: IssueOptions): string {
     exts.push(extension(OID.keyUsage, true, keyUsage([0, 5, 6]))); // digitalSignature, keyCertSign, cRLSign
   } else {
     exts.push(extension(OID.basicConstraints, true, seq()));
-    exts.push(extension(OID.keyUsage, true, keyUsage([0]))); // digitalSignature (ECDHE suites)
-    exts.push(extension(OID.extKeyUsage, false, seq(oid(opts.profile === 'server' ? OID.serverAuth : OID.clientAuth))));
+    exts.push(extension(OID.keyUsage, true, keyUsage([0]))); // digitalSignature
+    exts.push(extension(OID.extKeyUsage, false, seq(oid(PURPOSE[opts.profile]))));
   }
   if (opts.dnsNames?.length) {
     exts.push(extension(OID.subjectAltName, false, seq(...opts.dnsNames.map((d) => tlv(0x82, Buffer.from(d, 'ascii'))))));

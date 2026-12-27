@@ -56,7 +56,7 @@ export interface IncidentRow {
   notified_severity: AlertSeverity | null;
 }
 
-export type EventKind = 'opened' | 'alert' | 'cleared' | 'reopened' | 'acknowledged' | 'unacknowledged' | 'note' | 'resolved' | 'closed';
+export type EventKind = 'opened' | 'alert' | 'cleared' | 'reopened' | 'acknowledged' | 'unacknowledged' | 'note' | 'resolved' | 'closed' | 'run';
 
 export function addEvent(incidentId: number, kind: EventKind, now: number, text = '', actor = ''): void {
   getDb().prepare('INSERT INTO incident_events (incident_id, ts, kind, actor, text) VALUES (?, ?, ?, ?, ?)').run(incidentId, now, kind, actor, text);

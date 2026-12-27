@@ -34,7 +34,8 @@ const conditionSchema = z.discriminatedUnion('kind', [
   z
     .object({
       kind: z.literal('absence'),
-      subject: z.enum(['host', 'container']),
+      /** `health`: containers that run but fail their own health check. */
+      subject: z.enum(['host', 'container', 'health']),
       /** Container names, comma separated: * is a wildcard, ! leaves out. Empty = all. */
       containers: z.string().trim().max(500).default(''),
       minutes: z.number().int().min(1).max(MAX_LOG_MINUTES),
@@ -110,7 +111,7 @@ export interface HostRef {
   online: boolean;
   /** When it last sent news, if the provider knows. */
   lastContact?: number;
-  containers: ReadonlyArray<{ name: string; running: boolean }>;
+  containers: ReadonlyArray<{ name: string; running: boolean; health?: string }>;
 }
 
 export function hostsOf(provider: MetricsProvider): HostRef[] {

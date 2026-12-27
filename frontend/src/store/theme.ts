@@ -39,6 +39,8 @@ interface ThemeState extends ThemePrefs {
   setAppearance: (appearance: ThemeAppearance) => void;
   setAccent: (accent: ThemeAccent) => void;
   setDensity: (density: ThemeDensity) => void;
+  /** Dark or light for as long as this page is open, without remembering it. */
+  showAs: (appearance: ThemeAppearance) => void;
 }
 
 function loadInitial(): ThemePrefs {
@@ -66,6 +68,15 @@ function applyTheme({ appearance, accent, density }: ThemePrefs): void {
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', appearance === 'dark' ? '#090A0C' : '#F6F6F7');
 }
 
+/** Whether somebody picked a theme in this browser. */
+export const hasThemePreference = (): boolean => {
+  try {
+    return (localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY)) !== null;
+  } catch {
+    return false;
+  }
+};
+
 export function initTheme(): void {
   applyTheme(loadInitial());
 }
@@ -89,5 +100,10 @@ export const useTheme = create<ThemeState>((set, get) => {
     setAppearance: (appearance) => update({ appearance }),
     setAccent: (accent) => update({ accent }),
     setDensity: (density) => update({ density }),
+    showAs: (appearance) => {
+      const { accent, density } = get();
+      applyTheme({ appearance, accent, density });
+      set({ appearance });
+    },
   };
 });

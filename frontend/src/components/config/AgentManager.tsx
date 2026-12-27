@@ -26,7 +26,9 @@ import { ConfirmModal } from '@/components/ui/Modal';
 import { Tooltip } from '@/components/ui/primitives';
 import { useAuthStore } from '@/store/auth';
 import { cn } from '@/lib/utils';
+import type { OperatorInfo } from '@/types/operate';
 import { AgentEnrollment, type AgentPki } from './AgentEnrollment';
+import { AgentOperator } from './AgentOperator';
 
 interface Agent {
   id: string;
@@ -59,6 +61,7 @@ interface Agent {
   last_auth: 'mtls' | 'key' | null;
   last_transport: 'stream' | 'http' | null;
   stream?: { connected: boolean; auth: 'mtls' | 'key' | null; since: number | null };
+  operator?: OperatorInfo;
 }
 
 type PendingAction =
@@ -490,6 +493,7 @@ export function AgentManager() {
                           <span>Up {formatUptime(agent.uptime_seconds)}</span>
                         </div>
                       )}
+                      {agent.operator && agent.status !== 'pending' && <AgentOperator agentId={agent.id} info={agent.operator} canManage={canManage} onChanged={refreshQuietly} />}
                     </div>
                   </div>
 

@@ -6,6 +6,7 @@ import { validateCsrf, CSRF_COOKIE, CSRF_HEADER } from './csrf';
 import { audit } from './audit';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const WALL_SESSION = '/api/wall/session';
 
 /** Express middleware: requires a valid session. */
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {
@@ -73,6 +74,13 @@ export function requireRole(...roles: Role[]) {
   };
 }
 
+/** Wallboards read some of the same endpoints without anybody signed in (boards/walls.ts). */
+let screenMayRead: (req: Request) => boolean = () => false;
+
+export function allowScreens(check: (req: Request) => boolean): void {
+  screenMayRead = check;
+}
+
 /**
  * Guest access: allow an unauthenticated request IF guest mode is on AND the
  * guest scope grants the permission. Used on read-only data endpoints.
@@ -85,7 +93,7 @@ export function requireAuthOrGuest(_permission: Permission, scopeKey: string) {
         res.status(403).json({ error: 'forbidden' });
         return;
       }
-      if (guestScopeIncludes(scopeKey)) {
+      if (guestScopeIncludes(scopeKey) || screenMayRead(req)) {
         next();
         return;
       }
@@ -142,6 +150,8 @@ export function mutationGuard(req: Request, res: Response, next: NextFunction): 
     path.startsWith('/api/auth/recovery') ||
     path.startsWith('/api/auth/2fa/email/send') ||
     path.startsWith('/api/auth/2fa/question') ||
+    // A screen shows the token of its wall and gets a cookie that can only read
+    path === WALL_SESSION ||
     path.startsWith('/api/agent/');
 
   // CSRF double-submit (skipped for authenticated API-token style calls).
@@ -232,6 +242,7 @@ function isAuthExemptPath(path: string): boolean {
     path.startsWith('/api/auth/change-password') ||
     path.startsWith('/api/auth/recovery') ||
     path.startsWith('/api/auth/2fa') ||
+    path === WALL_SESSION ||
     path.startsWith('/api/admin/unlock')
   );
 }

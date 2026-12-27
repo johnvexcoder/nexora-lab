@@ -2,12 +2,14 @@ import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, Box, Boxes, Search, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
+import { useOperateHosts } from '@/hooks/useOperate';
 import { useDockerHosts } from '@/hooks/useQueries';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useTelemetryStore, selectServers } from '@/store/telemetry';
 import { KpiTile } from '@/components/mission/KpiTile';
 import { Meter, StatusBar } from '@/components/mission/Meter';
 import { PageHeader, Panel } from '@/components/mission/Panel';
+import { ContainerMenu, GuestMenu } from '@/components/operate/menus';
 import { DistroIcon } from '@/components/ui/DistroIcon';
 import { EmptyState } from '@/components/ui/StateViews';
 import { Skeleton } from '@/components/ui/Status';
@@ -15,6 +17,7 @@ import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from '@
 import { formatUptimeShort, toHostRows } from '@/lib/fleetModel';
 import { buildWorkloads, countWorkloads, KIND_LABEL, type WorkloadKind, type WorkloadRow } from '@/lib/workloads';
 import { cn } from '@/lib/utils';
+import type { OperateHost } from '@/types/operate';
 
 type KindFilter = 'all' | WorkloadKind;
 type StateFilter = 'all' | 'running' | 'stopped';
@@ -34,12 +37,12 @@ const STATES: Array<{ id: StateFilter; label: string }> = [
 
 const COLUMNS: Array<{ key: SortKey; label: string; width?: number; align?: 'right'; desc?: boolean }> = [
   { key: 'name', label: 'Name' },
-  { key: 'kind', label: 'Kind', width: 104 },
-  { key: 'state', label: 'State', width: 104 },
-  { key: 'host', label: 'Host', width: 184 },
-  { key: 'detail', label: 'Image / OS', width: 240 },
-  { key: 'cpu', label: 'CPU', width: 124, desc: true },
-  { key: 'ram', label: 'Memory', width: 124, desc: true },
+  { key: 'kind', label: 'Kind', width: 96 },
+  { key: 'state', label: 'State', width: 96 },
+  { key: 'host', label: 'Host', width: 180 },
+  { key: 'detail', label: 'Image / OS', width: 206 },
+  { key: 'cpu', label: 'CPU', width: 118, desc: true },
+  { key: 'ram', label: 'Memory', width: 118, desc: true },
   { key: 'uptime', label: 'Uptime', width: 84, align: 'right', desc: true },
 ];
 
@@ -67,6 +70,7 @@ function sortValue(w: WorkloadRow, key: SortKey): string | number {
 export default function WorkloadsPage() {
   const servers = useTelemetryStore(useShallow(selectServers));
   const { profiles, isLoading } = useDockerHosts();
+  const { byId } = useOperateHosts();
   const desktop = useMediaQuery('(min-width: 768px)');
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -234,6 +238,7 @@ export default function WorkloadsPage() {
                 {COLUMNS.map((c) => (
                   <col key={c.key} style={{ width: c.width }} />
                 ))}
+                {byId.size > 0 && <col style={{ width: 52 }} />}
               </colgroup>
               <thead>
                 <tr className="border-b border-surface-border">
@@ -261,6 +266,11 @@ export default function WorkloadsPage() {
                       </th>
                     );
                   })}
+                  {byId.size > 0 && (
+                    <th scope="col">
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -268,7 +278,8 @@ export default function WorkloadsPage() {
                   <tr
                     key={w.key}
                     onClick={(e) => {
-                      if ((e.target as HTMLElement).closest('a,button')) return;
+                      // A click in a menu bubbles here from its portal, too
+                      if (!e.currentTarget.contains(e.target as Node) || (e.target as HTMLElement).closest('a,button')) return;
                       navigate(w.href);
                     }}
                     title={w.kind === 'container' ? `Logs of ${w.name}` : undefined}
@@ -301,11 +312,16 @@ export default function WorkloadsPage() {
                     <td className="px-3">{w.cpu == null ? <Dash /> : <Meter value={w.cpu} kind="cpu" label={`${w.name} CPU`} />}</td>
                     <td className="px-3">{w.ramPct == null ? <Dash /> : <Meter value={w.ramPct} kind="ram" label={`${w.name} memory`} />}</td>
                     <td className="px-3 pr-4 text-right text-xs text-text-secondary tabular">{w.uptimeSeconds == null ? <Dash right /> : formatUptimeShort(w.uptimeSeconds)}</td>
+                    {byId.size > 0 && (
+                      <td className="pr-3">
+                        <WorkloadMenu w={w} hosts={byId} />
+                      </td>
+                    )}
                   </tr>
                 ))}
                 {visible.length === 0 && (
                   <tr>
-                    <td colSpan={COLUMNS.length} className="px-4 py-10 text-center text-sm text-text-muted">
+                    <td colSpan={COLUMNS.length + 1} className="px-4 py-10 text-center text-sm text-text-muted">
                       No workloads match these filters.
                     </td>
                   </tr>
@@ -317,7 +333,7 @@ export default function WorkloadsPage() {
           <ul className="divide-y divide-surface-border/70">
             {visible.map((w) => {
               const body = (
-                <div className="flex min-w-0 items-center gap-2.5 px-4 py-3">
+                <div className="flex min-w-0 items-center gap-2.5 py-3 pl-4">
                   <WorkloadIcon w={w} />
                   <div className="min-w-0 flex-1 leading-tight">
                     <div className="truncate text-[13px] font-medium text-text-primary">{w.name}</div>
@@ -329,8 +345,11 @@ export default function WorkloadsPage() {
                 </div>
               );
               return (
-                <li key={w.key}>
-                  <Link to={w.href}>{body}</Link>
+                <li key={w.key} className="flex items-center gap-1 pr-3">
+                  <Link to={w.href} className="min-w-0 flex-1">
+                    {body}
+                  </Link>
+                  <WorkloadMenu w={w} hosts={byId} />
                 </li>
               );
             })}
@@ -355,6 +374,14 @@ function KindTile({ label, running, total, onClick }: { label: string; running: 
       />
     </button>
   );
+}
+
+function WorkloadMenu({ w, hosts }: { w: WorkloadRow; hosts: ReadonlyMap<string, OperateHost> }) {
+  const host = hosts.get(w.guestId ?? w.hostId ?? '');
+  if (!host) return null;
+  if (w.guestId) return <GuestMenu host={host} />;
+  const container = host.containers.find((c) => c.name === w.name);
+  return container ? <ContainerMenu host={host} container={container} /> : null;
 }
 
 function WorkloadIcon({ w }: { w: WorkloadRow }) {

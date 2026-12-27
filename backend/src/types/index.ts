@@ -149,7 +149,7 @@ export interface ServerRuntime {
     number[]
   >;
   /** Canonical container list from the agent (source of truth for topology) */
-  containers?: Array<{ id: string; name: string; running: boolean; image: string; ports?: string[] }>;
+  containers?: Array<{ id: string; name: string; running: boolean; image: string; ports?: string[]; health?: string; composeProject?: string; composeService?: string }>;
   /** Selected System Tags (max 3) with per-host installed/running state */
   tags?: SystemTagState[];
   /** Host id of the agent behind this server; unlike `spec.id` it never changes. */

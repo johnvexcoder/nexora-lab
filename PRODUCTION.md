@@ -216,6 +216,70 @@ Add them under **Alerts → Channels**: ntfy, Gotify, Discord, Slack, Telegram, 
 - **Webhooks** get JSON with `event` (`firing`, `update`, `reminder`, `resolved`, `system` or `test`), `severity`, `title`, `text`, `sentAt` and, for incidents, `url` and `incident`. With a signing key set, the header `X-Nexora-Signature: sha256=…` holds the HMAC-SHA256 of the body.
 - **Nexora can't report its own outage.** Have something outside of it, such as Uptime Kuma on another machine, watch `/api/health`.
 
+## Actions, runbooks, updates and terminals
+
+Nexora can restart containers and services, install updates, run maintenance and open terminals. **A host allows nothing until someone with root on that host says so**, and Nexora can't change that from its side. It needs the native agent (v3), enrolled with a token.
+
+On the host:
+
+```sh
+sudo nexora-agent operator allow containers updates
+sudo nexora-agent operator status
+```
+
+A host that joined with an API key instead of a token asks root once to compare the fingerprint of Nexora's agent CA. It is shown under Settings → Agents ("Agent CA (SHA-256)"). In a script, pass it with `--trust-ca`.
+
+| Name | Allows |
+| --- | --- |
+| `containers` | Start, stop and restart containers and Compose stacks |
+| `services` | Start, stop, restart and reload system services |
+| `updates` | Look for package updates and install them |
+| `power` | Restart or shut down the host |
+| `guests` | Start, shut down, stop and restart VMs and LXC guests (Proxmox) |
+| `maintenance` | Clean up Docker, rotate logs, scrub ZFS pools |
+| `scripts` | Run the scripts root has put in `/etc/nexora-agent/scripts` |
+| `terminal` | A shell as the user given with `--terminal-user` |
+| `container-terminal` | A shell inside a container |
+
+Names narrow it down: `containers='*,!vaultwarden'`, `services=nginx,php*`. `operator deny updates` takes something back and `operator deny all` stops the service. Settings → Agents shows what each host allows.
+
+**Before anything runs,** the dialog says what goes down with it: ports, the rest of the stack, guests and containers on the host. For the drastic ones you type the host's name.
+
+**Who can do what.** Operators run actions and runbooks. Administrators also write runbooks, approve runs and open terminals. Viewers and guests see none of it. Every action is in the audit log here and in the host's own log.
+
+**Runbooks** are a list of steps: actions, checks, waits, a time of day to wait for, and approvals. They start by hand, on a schedule or by an alert, and go through hosts one by one or all together. A runbook that alerts have started 10 times within an hour is not started again until that hour is over.
+
+**Updates** covers apt, dnf, zypper, pacman and apk. Nexora looks once a day on hosts that allow it (Settings → Agents). A rollout goes through several hosts in an order that updates guests before the host they run on, and stops at the first failure. Only apt and dnf say which updates are for security.
+
+**Terminals** ask for your password or authenticator code again now and then. What the shell prints is recorded for 30 days in the data volume (`terminal-recordings`); what you type is not. Terminals close after 15 minutes without input. All three can be changed under Settings → Agents. Recordings are **not** in Nexora's backups.
+
+**Emergency stop.** Settings → Access → Emergency lock also stops actions, runbooks and terminals. On a host, `sudo nexora-agent operator deny all` does it without Nexora.
+
+## Dashboards, wallboards and the status page
+
+All three are under **Dashboards** in the menu.
+
+**Dashboards** are made of widgets on a grid: numbers, gauges, charts, rankings, hosts, containers, uptime, incidents, logs, topology, links, notes and clocks. Start from a template, from an exported file or from nothing. Drag widgets to move them and pull the corner to resize them; with the keyboard, the arrow keys move a selected widget and Shift with the arrow keys resizes it. A variable such as `$host` puts a picker at the top, and every widget that uses it follows. Everybody can have dashboards of their own. Administrators also decide which ones are shared with everyone, and change those.
+
+**Wallboards** show shared dashboards in turn on a screen nobody signs in to, such as a tablet or a TV:
+
+1. Share the dashboards you want to show.
+2. Under **Dashboards → Wallboards**, create one and copy its link. The link is shown once.
+3. Open the link on the screen. It stays connected until you renew the link or delete the wallboard.
+
+- **Treat the link like a password.** Whoever has it can read what those dashboards show, and nothing else: a screen can't change anything, open other pages or run other log searches. Renewing the link cuts off every screen that used the old one.
+- Without HTTPS, browsers don't let a page keep the screen awake. Switch off the sleep timer on the device instead.
+- The arrow keys go to the next or previous dashboard and the space bar pauses.
+
+**The status page** at `/status` tells the people who use your services whether they work, without signing in. It is off until you publish it under **Dashboards → Status page**.
+
+- It shows only the names you type there, up to 90 days of uptime, and your notices. Host names, addresses and container names stay private.
+- A stopped or missing container counts as down, and an unhealthy one as not working well. Time under maintenance, announced on the page or planned under Alerts, doesn't count against a service.
+- Anybody who can reach Nexora can read it. To publish it further, let your reverse proxy pass on only `/status`, `/assets/`, `/branding/`, `/favicon.svg` and `/api/status`.
+- It runs on the machine it reports about. When Nexora or its host is down, so is the page.
+
+The emergency lock under Settings → Access closes wallboards and the status page as well. Dashboards, wallboards and the status page are part of every database backup.
+
 ## Backups
 
 Use the online backup API/UI or CLI to create a consistent SQLite snapshot:
@@ -254,7 +318,7 @@ For total host loss, check out the same release, restore `deployment.env` as `.e
 ## Upgrade and rollback
 
 1. Export a backup and its key; record `git describe --tags --always`, `docker compose images`, `.env`, Compose overrides and the volume name. Keep the previous source tag and images.
-2. Read the release notes, including schema changes and [MIGRATION.md](MIGRATION.md). Stop the stack before switching tags.
+2. Read the release notes, including schema changes. Stop the stack before switching tags.
 3. Check out the reviewed new tag, validate configuration, build, and start:
 
 ```sh
@@ -287,6 +351,8 @@ docker compose up -d --wait
 - **Agent shows "API key" instead of "mTLS":** the host can't reach the listener. Check `AGENT_TLS_BIND_ADDRESS`, the firewall for TCP/4443, and `nexora-agent diagnose` on the host. A `403 mtls_required` in the agent log means Require mTLS is on and the certificate path is failing.
 - **Enrollment errors:** `enrollment_clock_skew` means the host clock is more than 5 minutes off (enable NTP). `enrollment_token_expired` covers expired, revoked and used-up tokens: create a new one. `host_already_enrolled` means an agent with that host id exists: delete it first, or re-enroll with `nexora-agent enroll --force` after deleting.
 - **A host sends no logs:** open the host list on the Logs page. "May not read the journal" and "may not use the container socket" go away after running the installer again with `--logs` or `--docker`. A host that isn't listed has `LOG_SHIPPING=off` or an agent older than v3.
+- **A button is grey or a host "doesn't allow" something:** the message holds the command to run on that host. `nexora-agent diagnose` shows what it allows and whether the operator runs. After reinstalling a host, accept its new key under Settings → Agents.
+- **Terminals don't open behind another proxy:** it must pass WebSocket upgrades on for `/ws/terminal` as well as `/ws`.
 - **No message arrives:** press Test on the channel; the answer says what went wrong. If the test arrives, check the channel's lowest severity and hosts, whether a silence covers the host, and the incident's timeline, which lists every message.
 - **Readiness or disk failure:** `docker compose logs --tail=100 backend frontend`; do not paste logs containing secrets publicly. Check disk space, volume ownership and `/api/diagnostics` after authenticating.
 - **Forgotten administrator:** stop the backend and run `docker compose run --rm --no-deps backend node dist/cli/dashboardctl.js reset-admin`. Save its one-time output securely; restart. Other CLI commands include `status`, `verify-db`, `recovery`, `repair-db`, and `emergency-unlock`.

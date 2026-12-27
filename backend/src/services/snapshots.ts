@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto';
 import { getDb } from '../db/database';
 import { listRules, replaceRules } from '../alerts/store';
 import type { Rule } from '../alerts/model';
+import { replaceSharedBoards, sharedBoards, type StoredBoard } from '../boards/store';
+import { listBooks, replaceBooks, type Runbook } from '../operate/runbooks';
 import { getAllSettings, getFeaturesMap, setSetting, getBoolSetting, type SettingsMap } from '../security/settings';
 
 export interface SnapshotData {
@@ -20,6 +22,9 @@ export interface SnapshotData {
   /** Missing in snapshots from before there were alert rules. */
   alertRules?: Rule[];
   alertRoutes?: Array<Record<string, string | number>>;
+  runbooks?: Runbook[];
+  /** Only shared ones: what people keep to themselves is not configuration. */
+  boards?: StoredBoard[];
   security: {
     readOnly: boolean;
     safeMode: boolean;
@@ -60,6 +65,8 @@ export function captureSnapshot(name: string, createdBy: string | null, note?: s
     integrations,
     alertRules: listRules(),
     alertRoutes: getDb().prepare('SELECT * FROM alert_routes').all() as Array<Record<string, string | number>>,
+    runbooks: listBooks(),
+    boards: sharedBoards(),
     security: {
       readOnly: getBoolSetting('security.readOnly'),
       safeMode: getBoolSetting('security.safeMode'),
@@ -130,6 +137,8 @@ export function restoreSnapshot(id: string, by: string | null): { restored: bool
     }
 
     if (snapshot.alertRules) replaceRules(snapshot.alertRules);
+    if (snapshot.runbooks) replaceBooks(snapshot.runbooks);
+    if (snapshot.boards) replaceSharedBoards(snapshot.boards);
     if (snapshot.alertRoutes) {
       db.prepare('DELETE FROM alert_routes').run();
       const put = db.prepare(

@@ -126,10 +126,10 @@ export function Modal({
               )}
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-start justify-between gap-4 border-b border-surface-border px-4 py-4 sm:px-5">
-                <div className="flex min-w-0 items-start gap-3">
+              <div className="flex items-center justify-between gap-4 border-b border-surface-border px-4 py-4 sm:px-5">
+                <div className="flex min-w-0 items-center gap-3">
                   {icon && (
-                    <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent/10 text-accent">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent/10 text-accent">
                       {icon}
                     </div>
                   )}
@@ -142,7 +142,7 @@ export function Modal({
                   type="button"
                   onClick={onClose}
                   disabled={busy}
-                  className="flex min-h-12 min-w-12 h-12 w-12 shrink-0 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-overlay/5 hover:text-text-primary disabled:opacity-50 cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-accent/50"
+                  className="-my-2 -mr-3 flex min-h-12 min-w-12 h-12 w-12 shrink-0 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-overlay/5 hover:text-text-primary disabled:opacity-50 cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-accent/50"
                   aria-label="Close modal"
                 >
                   <X className="h-4 w-4" />

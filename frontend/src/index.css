@@ -293,6 +293,9 @@
   ::-webkit-scrollbar-track {
     background: transparent;
   }
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
   ::-webkit-scrollbar-thumb {
     background: rgb(var(--surface-active));
     border: 3px solid transparent;
@@ -453,6 +456,13 @@
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: rgb(var(--text-muted));
+  }
+}
+
+/* How long a dashboard stays on a wallboard */
+@keyframes wall-turn {
+  from {
+    transform: scaleX(0);
   }
 }
 

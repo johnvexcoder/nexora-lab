@@ -32,6 +32,7 @@ import { AuditLog } from '@/components/config/AuditLog';
 import { AccountPanel } from '@/components/config/AccountPanel';
 import { ThemePanel } from '@/components/config/ThemePanel';
 import { AgentManager } from '@/components/config/AgentManager';
+import { OperateSettings } from '@/components/config/AgentOperator';
 
 type TabId =
   | 'access'
@@ -90,7 +91,7 @@ export default function SettingsPage() {
       case 'quick-actions': return <QuickActionsManager />;
       case 'users':     return <UsersManager />;
       case 'integrations': return <IntegrationsManager />;
-      case 'agents':      return <AgentManager />;
+      case 'agents':      return <div className="flex flex-col gap-4"><AgentManager />{has('settings.manage') && <OperateSettings />}</div>;
       case 'backups':   return <BackupsManager />;
       case 'audit':     return <AuditLog />;
       case 'theme':     return <ThemePanel />;

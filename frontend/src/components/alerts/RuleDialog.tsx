@@ -164,12 +164,13 @@ function ConditionFields({ condition: c, onChange, hosts }: { condition: Conditi
             <select aria-label="What" value={c.subject} onChange={(e) => onChange({ ...c, subject: e.target.value as typeof c.subject })} className={FIELD_INLINE}>
               <option value="host">A host has no contact</option>
               <option value="container">A container is not running</option>
+              <option value="health">A container fails its health check</option>
             </select>
             for
             <NumberField label="Minutes" value={c.minutes} min={1} max={1_440} onChange={(minutes) => onChange({ ...c, minutes })} />
             minutes
           </Sentence>
-          {c.subject === 'container' && (
+          {c.subject !== 'host' && (
             <FormRow label="Which containers" hint="Leave empty for every container that has been running. Separate names with commas. A * stands for anything, and a ! in front leaves a name out.">
               <input list="alert-containers" value={c.containers} onChange={(e) => onChange({ ...c, containers: e.target.value })} maxLength={500} placeholder="postgres, nextcloud*, !watchtower" autoComplete="off" className={FIELD} />
               <datalist id="alert-containers">

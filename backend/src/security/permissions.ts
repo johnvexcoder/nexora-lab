@@ -30,6 +30,12 @@ export type Permission =
   /** Take on incidents and silence alerts, without changing the rules. */
   | 'alerts.respond'
   | 'logs.view'
+  /** See what is done to hosts, pending updates included; start runbooks; change them and approve runs. */
+  | 'runbooks.view'
+  | 'runbooks.run'
+  | 'runbooks.manage'
+  /** Open a shell on a host, and watch recordings. Administrators only. */
+  | 'terminal.open'
   | 'users.view'
   | 'users.manage'
   | 'settings.view'
@@ -77,6 +83,8 @@ const ROLE_PERMISSIONS: Record<Role, readonly string[]> = {
     'notifications.view',
     'alerts.respond',
     'logs.view',
+    'runbooks.view',
+    'runbooks.run',
   ],
   ADMIN: ['*'],
   SUPER_ADMIN: ['*'],
@@ -129,6 +137,10 @@ export const ALL_PERMISSIONS: Permission[] = [
   'notifications.manage',
   'alerts.respond',
   'logs.view',
+  'runbooks.view',
+  'runbooks.run',
+  'runbooks.manage',
+  'terminal.open',
   'users.view',
   'users.manage',
   'settings.view',

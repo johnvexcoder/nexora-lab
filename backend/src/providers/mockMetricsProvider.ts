@@ -168,45 +168,20 @@ export class MockMetricsProvider implements MetricsProvider {
   }
 
   getDockerContainers(): DockerContainerInfo[] {
-    const list: DockerContainerInfo[] = [];
-    for (const [hostId, containers] of Object.entries(MOCK_SERVER_CONTAINERS)) {
-      for (const c of containers) {
-        list.push({
-          id: c.id,
-          name: c.name,
-          running: c.running,
-          image: c.image,
-          ports: c.ports,
-        });
-      }
-    }
-    return list;
+    return this.getDockerHostProfiles().flatMap((p) => p.containers);
   }
 
   getDockerHostProfiles(): DockerHostProfile[] {
-    const servers = this.getServers();
-    const profiles: DockerHostProfile[] = [];
-
-    for (const [hostId, containers] of Object.entries(MOCK_SERVER_CONTAINERS)) {
-      const srv = servers.find((s) => s.spec.id === hostId);
-      if (!srv) continue;
-
-      profiles.push({
-        hostName: srv.spec.name,
-        hostIp: srv.spec.ip,
-        netDownMbps: srv.netDownMbps,
-        netUpMbps: srv.netUpMbps,
-        containers: containers.map((c) => ({
-          id: c.id,
-          name: c.name,
-          running: c.running,
-          image: c.image,
-          ports: c.ports,
-        })),
-      });
-    }
-
-    return profiles;
+    return this.getServers()
+      .filter((s) => MOCK_SERVER_CONTAINERS[s.spec.id])
+      .map((s) => ({
+        hostName: s.spec.name,
+        hostIp: s.spec.ip,
+        netDownMbps: s.netDownMbps,
+        netUpMbps: s.netUpMbps,
+        // Somebody may have stopped one from the dashboard
+        containers: (s.containers ?? []).map(({ id, name, running, image, ports }) => ({ id, name, running: running && s.status !== 'offline', image, ports })),
+      }));
   }
 
   private readonly bootStartedAt = Date.now();

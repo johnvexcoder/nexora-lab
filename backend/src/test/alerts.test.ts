@@ -38,7 +38,7 @@ let bus: typeof import('../services/notificationBus');
 let config: typeof import('../config')['config'];
 
 /** Hosts the dashboard shows, changed freely by the tests. */
-let hosts: Array<{ id: string; key?: string; status: string; lastSeen?: number; containers?: Array<{ name: string; running: boolean }> }> = [];
+let hosts: Array<{ id: string; key?: string; status: string; lastSeen?: number; containers?: Array<{ name: string; running: boolean; health?: string }> }> = [];
 const provider = {
   getServers: () => hosts.map((h) => ({ spec: { id: h.id, name: h.id, hostname: h.id, profile: { containers: 0 } }, agentHostId: h.key, status: h.status, lastSeen: h.lastSeen, containers: h.containers, sensors: [] }) as unknown as ServerRuntime),
   getGlobalHealth: () => ({ activeAlerts: 0 }),
@@ -270,6 +270,27 @@ describe('absence rules', () => {
     assert.deepEqual(await states(stopped(), T0 + 9 * MIN), { 'web/app': 'hold', 'web/db': 'hold' }, 'nobody knows while the host is down');
     see(T0 + 10 * MIN, { db: true, job: false });
     assert.deepEqual(await states(stopped(), T0 + 10 * MIN), { 'web/db': 'clear' }, 'a removed container is forgotten');
+  });
+});
+
+describe('container health rules', () => {
+  it('fires once a container has failed its health check for long enough', async () => {
+    const { noteContainers } = await import('../alerts/evaluate');
+    const sick = (containers = '') => rule({ condition: { kind: 'absence', subject: 'health', containers, minutes: 5 } });
+    const see = (at: number, health: string, status = 'online') => {
+      hosts = [{ id: 'web', status, containers: [{ name: 'app', running: true, health }, { name: 'plain', running: true }] }];
+      noteContainers(model.hostsOf(provider), at);
+    };
+    see(T0, 'healthy');
+    assert.deepEqual(await states(sick(), T0), { 'web/app': 'clear' }, 'one without a health check has no say');
+    see(T0 + MIN, 'unhealthy');
+    assert.deepEqual(await states(sick(), T0 + 2 * MIN), { 'web/app': 'hold' });
+    assert.deepEqual(await states(sick(), T0 + 6 * MIN), { 'web/app': 'firing' });
+    assert.deepEqual(await states(sick('!app'), T0 + 6 * MIN), {});
+    see(T0 + 7 * MIN, 'unhealthy', 'offline');
+    assert.deepEqual(await states(sick(), T0 + 7 * MIN), { 'web/app': 'hold' });
+    see(T0 + 8 * MIN, 'starting');
+    assert.deepEqual(await states(sick(), T0 + 8 * MIN), { 'web/app': 'clear' });
   });
 });
 

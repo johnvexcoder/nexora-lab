@@ -20,7 +20,8 @@ export function chartOption(series: EChartsOption['series'], extra: Partial<ECha
 interface EChartProps {
   option: EChartsOption;
   className?: string;
-  height?: number;
+  /** Pixels, or '100%' of a box that has a height. */
+  height?: number | '100%';
   notMerge?: boolean;
   /** Text alternative for the canvas. */
   label?: string;
@@ -42,7 +43,9 @@ export function EChart({ option, className, height = 260, notMerge = true, label
 
   useEffect(() => {
     if (!containerRef.current) return;
-    const chart = echarts.init(containerRef.current, undefined, { renderer: 'canvas' });
+    // On a wallboard the whole page is enlarged; lines have to stay sharp
+    const zoom = (containerRef.current as { currentCSSZoom?: number }).currentCSSZoom ?? 1;
+    const chart = echarts.init(containerRef.current, undefined, { renderer: 'canvas', devicePixelRatio: window.devicePixelRatio * zoom });
     chartRef.current = chart;
 
     chart.on('brushEnd', (event) => {

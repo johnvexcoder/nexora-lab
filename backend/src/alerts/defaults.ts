@@ -11,6 +11,7 @@ export function defaultRules(demo: boolean): Default[] {
   const rules = [
     rule('host-offline', 'Host offline', 'critical', { kind: 'absence', subject: 'host', containers: '', minutes: 2 }),
     rule('container-stopped', 'Container stopped', 'warning', { kind: 'absence', subject: 'container', containers: '', minutes: 2 }),
+    rule('container-unhealthy', 'Container unhealthy', 'warning', { kind: 'absence', subject: 'health', containers: '', minutes: 5 }),
     rule('storage-full', 'Storage almost full', 'critical', { kind: 'metric', metric: 'disk', op: 'above', value: 95, minutes: 5 }),
     rule('storage-high', 'Storage filling up', 'warning', { kind: 'metric', metric: 'disk', op: 'above', value: 85, minutes: 5 }),
     rule('memory-high', 'High memory use', 'warning', { kind: 'metric', metric: 'ram', op: 'above', value: 90, minutes: 10 }),

@@ -3,7 +3,7 @@ export type Sensitivity = 'low' | 'medium' | 'high';
 
 export type Condition =
   | { kind: 'metric'; metric: ThresholdMetric; op: 'above' | 'below'; value: number; minutes: number }
-  | { kind: 'absence'; subject: 'host' | 'container'; containers: string; minutes: number }
+  | { kind: 'absence'; subject: 'host' | 'container' | 'health'; containers: string; minutes: number }
   | { kind: 'log'; query: string; op: 'atLeast' | 'fewerThan'; count: number; minutes: number }
   | { kind: 'anomaly'; metric: AnomalyMetric; direction: 'above' | 'below' | 'both'; sensitivity: Sensitivity; minutes: number };
 export type ConditionKind = Condition['kind'];
@@ -94,7 +94,7 @@ export interface IncidentAlert {
 
 export interface TimelineEntry {
   ts: number;
-  kind: 'opened' | 'reopened' | 'alert' | 'cleared' | 'resolved' | 'closed' | 'acknowledged' | 'unacknowledged' | 'note' | 'message' | 'event';
+  kind: 'opened' | 'reopened' | 'alert' | 'cleared' | 'resolved' | 'closed' | 'acknowledged' | 'unacknowledged' | 'note' | 'message' | 'event' | 'run';
   actor?: string;
   text: string;
   severity?: string;

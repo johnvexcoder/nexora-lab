@@ -155,6 +155,21 @@ function loadSessionByCookies(cookies: Record<string, string>): AuthContext | nu
   return { user, sessionId: row.id };
 }
 
+/** How long a session may do delicate things after its user has proven who they are again. */
+const STEP_UP_MS = 10 * 60_000;
+
+export function noteStepUp(sessionId: string, now = Date.now()): number {
+  getDb().prepare('UPDATE sessions SET step_up_at = ? WHERE id = ?').run(now, sessionId);
+  return now + STEP_UP_MS;
+}
+
+/** Until when that lasts; null when it has to be done (again). */
+export function stepUpUntil(sessionId: string, now = Date.now()): number | null {
+  const row = getDb().prepare('SELECT step_up_at FROM sessions WHERE id = ?').get(sessionId) as { step_up_at: number | null } | undefined;
+  const until = (row?.step_up_at ?? 0) + STEP_UP_MS;
+  return until > now ? until : null;
+}
+
 export function authenticate(_req: Request, res: Response, next: NextFunction): void {
   const ctx = loadSession(_req);
   if (!ctx) {

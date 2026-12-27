@@ -9,10 +9,14 @@ import { HostLogs } from '@/components/logs/HostLogs';
 import { KpiTile } from '@/components/mission/KpiTile';
 import { Meter } from '@/components/mission/Meter';
 import { Panel } from '@/components/mission/Panel';
+import { ContainerMenu, HostMenu } from '@/components/operate/menus';
+import { OperationList } from '@/components/operate/OperationList';
+import { ServicesPanel } from '@/components/operate/ServicesPanel';
 import { Badge } from '@/components/ui/Badge';
 import { DistroIcon } from '@/components/ui/DistroIcon';
 import { Skeleton, StatusDot } from '@/components/ui/Status';
 import { Tooltip } from '@/components/ui/primitives';
+import { useOperateHosts, useOperations } from '@/hooks/useOperate';
 import { useClusters } from '@/hooks/useQueries';
 import { useServerEvents, useServerServices } from '@/hooks/useServerDetail';
 import { useTelemetry } from '@/hooks/useTelemetry';
@@ -36,6 +40,8 @@ export default function ServerDetailPage() {
   const server = servers.find((item) => item.spec.id === id);
   const { services, isLoading: servicesLoading } = useServerServices(server);
   const { events, refetch: refetchEvents, isLoading: eventsLoading } = useServerEvents(id);
+  const { byId } = useOperateHosts();
+  const operate = byId.get(id);
   const range = useTimeRange((s) => s.range);
   const [now, setNow] = useState(() => Date.now());
 
@@ -110,6 +116,7 @@ export default function ServerDetailPage() {
             </dl>
           </div>
         </div>
+        {operate && <HostMenu host={operate} />}
       </header>
 
       <ActiveIncidents host={spec.id} />
@@ -209,7 +216,9 @@ export default function ServerDetailPage() {
             </div>
           ) : services.containers.length ? (
             <ul className="divide-y divide-surface-border/70">
-              {services.containers.map((c) => (
+              {services.containers.map((c) => {
+                const known = operate?.containers.find((x) => x.name === c.name);
+                return (
                 <li key={c.id} className="flex min-w-0 items-center gap-3 px-4 py-2.5">
                   <Box className="size-3.5 shrink-0 text-text-muted" aria-hidden="true" />
                   <div className="min-w-0 flex-1 leading-tight">
@@ -230,8 +239,10 @@ export default function ServerDetailPage() {
                       <ScrollText className="size-3.5" />
                     </Link>
                   </Tooltip>
+                  {operate && known && <ContainerMenu host={operate} container={known} />}
                 </li>
-              ))}
+                );
+              })}
             </ul>
           ) : (
             <Empty copy={spec.profile.containers > 0 ? 'A container count is reported, but the container inventory is not available yet.' : 'No containers run on this host.'} />
@@ -272,6 +283,13 @@ export default function ServerDetailPage() {
         </Panel>
       </div>
 
+      {operate && (
+        <div className="grid gap-4 empty:hidden xl:grid-cols-2">
+          <ServicesPanel host={operate} />
+          <RecentActions host={operate.key} now={now} />
+        </div>
+      )}
+
       <HostLogs serverId={spec.id} hostname={spec.hostname} />
 
       <Panel id="system" title="System" flush>
@@ -293,6 +311,17 @@ export default function ServerDetailPage() {
 
       <HardwareTelemetry sensors={server.sensors ?? []} />
     </main>
+  );
+}
+
+function RecentActions({ host, now }: { host: string; now: number }) {
+  const { data } = useOperations({ host }, 8);
+  const rows = data?.pages[0].rows ?? [];
+  if (rows.length === 0) return null;
+  return (
+    <Panel id="actions" title="Actions" meta="most recent" flush actions={<Link to="/runbooks?tab=actions" className="text-xs text-text-muted hover:text-text-primary">All hosts</Link>}>
+      <OperationList operations={rows} now={now} host={false} />
+    </Panel>
   );
 }
 

@@ -37,6 +37,7 @@ They are served in two places:
 | PUT | `/:id/require-mtls` | settings.manage | `{required}`: refuse the API key alone (409 if the agent has no certificate) |
 | POST | `/` | settings.manage | Create an agent by hand (API key only) |
 | DELETE | `/:id` | settings.manage | Delete an agent; its stream is closed with 4001 |
+| POST | `/:id/accept-key` | settings.manage | Accept the operator's new identity key after a reinstall |
 | POST | `/:id/rotate-key` | settings.manage | Rotate the API key; `{certificateRevoked}` says whether a certificate obtained with the old key was revoked |
 
 ### Legacy admin routes (`/api/agent`)
@@ -121,6 +122,8 @@ WebSocket, subprotocol `nexora.agent.v1` (required; 400 without it), JSON text f
 | Core → agent | `{"type":"ack","id","status","body"}` | HTTP-equivalent status and body |
 | Core → agent | `{"type":"collect"}` | Report now |
 | Core → agent | `{"type":"rotate"}` | Renew the certificate |
+| agent → Core | `{"type":"op.ready","ready"}` | The operator on that host is there, is gone, or allows something else |
+| both | `op.open`, `op.data`, `op.close` with `ch` | A sealed channel to the operator (see [Actions](#actions-op)) |
 
 One stream per agent: a new one replaces the old (close 4000). Deleting the agent, rotating its key or requiring mTLS re-checks the credential and closes with 4001 if it no longer holds; each report, events and logs message is re-checked too. Rate limit: 100 messages per 10 s.
 
@@ -129,6 +132,14 @@ One stream per agent: a new one replaces the old (close 4000). Deleting the agen
 | 4000 | Replaced by a newer connection |
 | 4001 | Credentials revoked |
 | 4002 | Idle |
+
+## Actions (`op.*`)
+
+Everything done to a host goes through the operator, a separate root service of the agent, over sealed channels in the stream. The wire format is in the Agent's [docs/PROTOCOL.md](https://github.com/johnvexcoder/nexora-agent/blob/main/docs/PROTOCOL.md#actions-the-operator-go-agent). The Core's side is `backend/src/operate/channel.ts`:
+
+- The Core signs each request with a command key whose certificate (`nexora-command`, code signing) comes from the agent CA. The private key is stored encrypted, like the CA's.
+- It pins the operator's identity key at the first contact (`backend/src/operate/operators.ts`). A different key later stops all actions on that host until an administrator accepts it under Settings → Agents.
+- Relayed frames don't count toward the 100 messages per 10 s; output is limited by credit instead.
 
 ## Ingestion behavior (`POST /report`)
 

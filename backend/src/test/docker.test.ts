@@ -1,3 +1,4 @@
+import './tempData';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import http from 'node:http';

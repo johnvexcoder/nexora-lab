@@ -12,6 +12,8 @@
  *   their SHA-256 fingerprint is recorded on the agent row; the fingerprint
  *   match, not the CA signature alone, is what authenticates a request, so
  *   replacing or deleting the row revokes a certificate immediately.
+ * - The command certificate signs what an agent's operator is asked to do
+ *   (src/operate). It lasts a day and, like the server's, is never stored.
  */
 import crypto, { type KeyObject } from 'node:crypto';
 import { getDb } from '../db/database';
@@ -37,6 +39,7 @@ interface Ca {
 }
 
 let cachedCa: Ca | null = null;
+let cachedCommand: { key: KeyObject; der: Buffer; until: number } | null = null;
 let cachedServer: { keyPem: string; certPem: string } | null = null;
 
 function loadCa(row: { cert_pem: string; key_enc: string }): Ca {
@@ -110,6 +113,31 @@ export function getServerCredentials(): { keyPem: string; certPem: string; caPem
   return { ...cachedServer, caPem: ca.certPem };
 }
 
+/** Subject of the command certificate; operators accept no other name. */
+const COMMAND_NAME = 'nexora-command';
+
+/** Sign a request for an operator. */
+export function signCommand(message: Buffer): { cert: Buffer; signature: Buffer } {
+  const ca = getAgentCa();
+  const now = Date.now();
+  if (!cachedCommand || cachedCommand.until - now < DAY / 24) {
+    const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-384' });
+    const until = Math.min(now + DAY, ca.expiresAt);
+    const pem = issueCertificate({
+      profile: 'command',
+      subject: COMMAND_NAME,
+      subjectKey: publicKey,
+      issuer: CA_NAME,
+      issuerKey: ca.key,
+      issuerPublicKey: ca.publicKey,
+      notBefore: new Date(now - SKEW_MS),
+      notAfter: new Date(until),
+    });
+    cachedCommand = { key: privateKey, der: new crypto.X509Certificate(pem).raw, until };
+  }
+  return { cert: cachedCommand.der, signature: crypto.sign('sha384', message, cachedCommand.key) };
+}
+
 /**
  * Parse an agent public key (base64 SubjectPublicKeyInfo DER). Only ECDSA
  * P-384 is accepted, so every client certificate has the same shape.
@@ -174,4 +202,5 @@ export function reencryptCaKey(oldKey: Buffer, newKey: Buffer): number {
 export function resetPkiCache(): void {
   cachedCa = null;
   cachedServer = null;
+  cachedCommand = null;
 }

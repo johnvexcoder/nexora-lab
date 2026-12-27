@@ -1,4 +1,4 @@
-import { BellRing, Boxes, ChartLine, LayoutDashboard, Network, ScrollText, Server, Settings, type LucideIcon } from 'lucide-react';
+import { BellRing, BookOpenCheck, Boxes, ChartLine, LayoutDashboard, LayoutGrid, Network, PackageCheck, ScrollText, Server, Settings, SquareTerminal, type LucideIcon } from 'lucide-react';
 
 export interface NavItem {
   to: string;
@@ -9,6 +9,8 @@ export interface NavItem {
   end?: boolean;
   /** Short line shown in the command palette. */
   hint: string;
+  /** Left out for people without it. */
+  permission?: string;
 }
 
 export interface NavGroup {
@@ -22,6 +24,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'Monitor',
     items: [
       { to: '/', label: 'Overview', icon: LayoutDashboard, chord: 'o', end: true, hint: 'Fleet health at a glance' },
+      { to: '/boards', label: 'Dashboards', icon: LayoutGrid, chord: 'd', hint: 'Boards you put together, wallboards and the status page', permission: 'dashboard.view' },
       { to: '/servers', label: 'Fleet', icon: Server, chord: 'f', hint: 'Hosts, hypervisors and appliances' },
       { to: '/workloads', label: 'Workloads', icon: Boxes, chord: 'w', hint: 'VMs, LXC and containers' },
       { to: '/explore', label: 'Metrics', icon: ChartLine, chord: 'm', hint: 'Compare hosts over time' },
@@ -32,6 +35,14 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: 'Respond',
     items: [{ to: '/alerts', label: 'Alerts', icon: BellRing, chord: 'a', hint: 'Incidents, rules, silences and channels' }],
+  },
+  {
+    label: 'Operate',
+    items: [
+      { to: '/runbooks', label: 'Runbooks', icon: BookOpenCheck, chord: 'r', hint: 'Routine work, runs and everything that was done', permission: 'runbooks.view' },
+      { to: '/updates', label: 'Updates', icon: PackageCheck, chord: 'u', hint: 'Pending packages on every host', permission: 'runbooks.view' },
+      { to: '/terminal', label: 'Terminal', icon: SquareTerminal, chord: 'c', hint: 'A shell on a host or in a container', permission: 'terminal.open' },
+    ],
   },
   {
     label: 'Configure',

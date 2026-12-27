@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { getDb } from '../db/database';
 import type { Role } from './permissions';
 import { createPasswordHash, generateRecoveryCodes, generateTotpSecret, hashRecoveryCode, hashPassword, verifyPassword, hashAnswer } from './crypto';
+import { releaseBoards } from '../boards/store';
 import { audit } from './audit';
 
 export interface UserRow {
@@ -171,6 +172,7 @@ export function deleteUser(id: string): boolean {
   const res = getDb().prepare('DELETE FROM users WHERE id = ?').run(id);
   if (res.changes === 0) return false;
   getDb().prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+  releaseBoards(id);
   return true;
 }
 

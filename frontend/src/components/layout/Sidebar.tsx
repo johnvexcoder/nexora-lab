@@ -4,8 +4,10 @@ import { BrandMark } from '@/components/branding/BrandMark';
 import { Kbd, Tooltip } from '@/components/ui/primitives';
 import { useOpenIncidents } from '@/hooks/useAlerts';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
-import { NAV_GROUPS, type NavItem } from '@/lib/navigation';
+import { useNavGroups } from '@/hooks/useNavigation';
+import type { NavItem } from '@/lib/navigation';
 import { cn } from '@/lib/utils';
+import { useTerminalStore } from '@/store/terminals';
 import { useUiStore } from '@/store/ui';
 
 function SidebarLink({ item, collapsed, count }: { item: NavItem; collapsed: boolean; count?: number }) {
@@ -64,7 +66,11 @@ function SidebarLink({ item, collapsed, count }: { item: NavItem; collapsed: boo
  */
 export function Sidebar() {
   const isDesktop = useMediaQuery('(min-width: 1024px)');
-  const incidents = useOpenIncidents();
+  const counts: Record<string, number> = {
+    '/alerts': useOpenIncidents(),
+    '/terminal': useTerminalStore((s) => s.tabs.filter((t) => t.status !== 'closed').length),
+  };
+  const groups = useNavGroups();
   const collapsed = useUiStore((s) => s.sidebarCollapsed);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
 
@@ -89,7 +95,7 @@ export function Sidebar() {
       </div>
 
       <nav className={cn('flex flex-1 flex-col gap-5 overflow-y-auto py-4', collapsed ? 'items-center px-3' : 'px-3')}>
-        {NAV_GROUPS.map((group) => (
+        {groups.map((group) => (
           <div key={group.label} className="flex flex-col gap-0.5">
             {collapsed ? (
               <div className="mx-auto mb-1 h-px w-5 bg-surface-border first:hidden" aria-hidden="true" />
@@ -97,7 +103,7 @@ export function Sidebar() {
               <div className="eyebrow mb-1 px-2">{group.label}</div>
             )}
             {group.items.map((item) => (
-              <SidebarLink key={item.to} item={item} collapsed={collapsed} count={item.to === '/alerts' ? incidents : undefined} />
+              <SidebarLink key={item.to} item={item} collapsed={collapsed} count={counts[item.to]} />
             ))}
           </div>
         ))}

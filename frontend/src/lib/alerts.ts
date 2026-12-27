@@ -90,6 +90,7 @@ export function describeCondition(c: Condition): string {
       return `${METRIC_LABEL[c.metric]} ${c.op} ${limit(c.metric, c.value)} for ${time}`;
     case 'absence':
       if (c.subject === 'host') return `No contact for ${time}`;
+      if (c.subject === 'health') return `${c.containers ? `Container ${c.containers}` : 'A container'} failing its health check for ${time}`;
       return `${c.containers ? `Container ${c.containers}` : 'A container'} not running for ${time}`;
     case 'log':
       if (c.op === 'fewerThan') return c.count === 1 ? `No matching line in ${time}` : `Fewer than ${c.count} matching lines in ${time}`;
@@ -105,6 +106,7 @@ export function suggestName(c: Condition): string {
     case 'metric':
       return `${c.op === 'above' ? 'High' : 'Low'} ${METRIC_LABEL[c.metric] === 'CPU' ? 'CPU' : METRIC_LABEL[c.metric].toLowerCase()}`;
     case 'absence':
+      if (c.subject === 'health') return c.containers ? `${c.containers} unhealthy`.slice(0, 80) : 'Container unhealthy';
       return c.subject === 'host' ? 'Host offline' : c.containers ? `${c.containers} stopped`.slice(0, 80) : 'Container stopped';
     case 'log':
       return c.query ? `Logs: ${c.query}`.slice(0, 80) : 'Log lines';
@@ -239,6 +241,8 @@ export function describeEntry(e: TimelineEntry): { title: string; detail?: strin
       return describeMessage(e);
     case 'event':
       return { title: e.text, detail: e.host };
+    case 'run':
+      return { title: e.text };
   }
 }
 

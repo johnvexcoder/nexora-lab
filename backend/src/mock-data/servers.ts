@@ -31,29 +31,32 @@ export interface MockContainerDef {
   running: boolean;
   image: string;
   ports: string[];
+  /** As the agent reports them: Docker's health check and the compose stack. */
+  health?: 'healthy' | 'unhealthy' | 'none';
+  composeProject?: string;
 }
 
 export const DOCKER01_CONTAINERS: MockContainerDef[] = [
-  { id: 'c01a1b2c3d01', name: 'nexora-frontend', running: true, image: 'nexora/frontend:v1.0.17', ports: ['3000:3000/tcp'] },
-  { id: 'c01a1b2c3d02', name: 'nexora-backend', running: true, image: 'nexora/backend:v1.0.17', ports: ['4000:4000/tcp'] },
-  { id: 'c01a1b2c3d03', name: 'uptime-kuma', running: true, image: 'louislam/uptime-kuma:latest', ports: ['3001:3001/tcp'] },
-  { id: 'c01a1b2c3d04', name: 'grafana', running: true, image: 'grafana/grafana-oss:latest', ports: ['3002:3000/tcp'] },
-  { id: 'c01a1b2c3d05', name: 'prometheus', running: true, image: 'prom/prometheus:latest', ports: ['9090:9090/tcp'] },
+  { id: 'c01a1b2c3d01', name: 'nexora-frontend', running: true, image: 'nexora/frontend:v1.0.17', ports: ['3000:3000/tcp'], composeProject: 'nexora' },
+  { id: 'c01a1b2c3d02', name: 'nexora-backend', running: true, image: 'nexora/backend:v1.0.17', ports: ['4000:4000/tcp'], health: 'healthy', composeProject: 'nexora' },
+  { id: 'c01a1b2c3d03', name: 'uptime-kuma', running: true, image: 'louislam/uptime-kuma:latest', ports: ['3001:3001/tcp'], health: 'healthy', composeProject: 'monitoring' },
+  { id: 'c01a1b2c3d04', name: 'grafana', running: true, image: 'grafana/grafana-oss:latest', ports: ['3002:3000/tcp'], composeProject: 'monitoring' },
+  { id: 'c01a1b2c3d05', name: 'prometheus', running: true, image: 'prom/prometheus:latest', ports: ['9090:9090/tcp'], composeProject: 'monitoring' },
 ];
 
 export const DOCKER02_CONTAINERS: MockContainerDef[] = [
-  { id: 'c02a1b2c3d11', name: 'plex', running: true, image: 'plexinc/pms-docker:latest', ports: ['32400:32400/tcp'] },
-  { id: 'c02a1b2c3d12', name: 'jellyfin', running: true, image: 'jellyfin/jellyfin:latest', ports: ['8096:8096/tcp'] },
-  { id: 'c02a1b2c3d13', name: 'sonarr', running: true, image: 'linuxserver/sonarr:latest', ports: ['8989:8989/tcp'] },
-  { id: 'c02a1b2c3d14', name: 'radarr', running: true, image: 'linuxserver/radarr:latest', ports: ['7878:7878/tcp'] },
-  { id: 'c02a1b2c3d15', name: 'transmission', running: true, image: 'linuxserver/transmission:latest', ports: ['9091:9091/tcp', '51413:51413/tcp'] },
+  { id: 'c02a1b2c3d11', name: 'plex', running: true, image: 'plexinc/pms-docker:latest', ports: ['32400:32400/tcp'], composeProject: 'media' },
+  { id: 'c02a1b2c3d12', name: 'jellyfin', running: true, image: 'jellyfin/jellyfin:latest', ports: ['8096:8096/tcp'], health: 'healthy', composeProject: 'media' },
+  { id: 'c02a1b2c3d13', name: 'sonarr', running: true, image: 'linuxserver/sonarr:latest', ports: ['8989:8989/tcp'], composeProject: 'media' },
+  { id: 'c02a1b2c3d14', name: 'radarr', running: true, image: 'linuxserver/radarr:latest', ports: ['7878:7878/tcp'], composeProject: 'media' },
+  { id: 'c02a1b2c3d15', name: 'transmission', running: true, image: 'linuxserver/transmission:latest', ports: ['9091:9091/tcp', '51413:51413/tcp'], health: 'unhealthy', composeProject: 'media' },
 ];
 
 export const DOCKER03_CONTAINERS: MockContainerDef[] = [
-  { id: 'c03a1b2c3d21', name: 'vaultwarden', running: true, image: 'vaultwarden/server:latest', ports: ['8080:80/tcp'] },
-  { id: 'c03a1b2c3d22', name: 'nextcloud', running: true, image: 'nextcloud:apache', ports: ['8081:80/tcp'] },
-  { id: 'c03a1b2c3d23', name: 'postgres', running: true, image: 'postgres:16-alpine', ports: ['5432:5432/tcp'] },
-  { id: 'c03a1b2c3d24', name: 'redis', running: true, image: 'redis:7-alpine', ports: ['6379:6379/tcp'] },
+  { id: 'c03a1b2c3d21', name: 'vaultwarden', running: true, image: 'vaultwarden/server:latest', ports: ['8080:80/tcp'], health: 'healthy' },
+  { id: 'c03a1b2c3d22', name: 'nextcloud', running: true, image: 'nextcloud:apache', ports: ['8081:80/tcp'], composeProject: 'cloud' },
+  { id: 'c03a1b2c3d23', name: 'postgres', running: true, image: 'postgres:16-alpine', ports: ['5432:5432/tcp'], health: 'healthy', composeProject: 'cloud' },
+  { id: 'c03a1b2c3d24', name: 'redis', running: true, image: 'redis:7-alpine', ports: ['6379:6379/tcp'], composeProject: 'cloud' },
   { id: 'c03a1b2c3d25', name: 'nginx-proxy-manager', running: true, image: 'jc21/nginx-proxy-manager:latest', ports: ['80:80/tcp', '443:443/tcp', '81:81/tcp'] },
 ];
 

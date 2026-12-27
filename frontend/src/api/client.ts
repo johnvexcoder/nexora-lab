@@ -19,7 +19,7 @@ export function setCsrfToken(token: string | null): void {
   csrfToken = token;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function send(path: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(`${BACKEND_URL}${path}`, {
     headers: {
       'Content-Type': 'application/json',
@@ -45,12 +45,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError(message, res.status, detail);
   }
-
-  return res.json() as Promise<T>;
+  return res;
 }
+
+const request = async <T>(path: string, init?: RequestInit): Promise<T> => (await send(path, init)).json() as Promise<T>;
 
 export const api = {
   get: <T>(path: string) => request<T>(path),
+  text: async (path: string) => (await send(path)).text(),
   post: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }),
   put: <T>(path: string, body?: unknown) =>

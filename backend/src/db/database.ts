@@ -468,6 +468,126 @@ function migrate(database: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_agent_events_agent_id ON agent_events(agent_id);
     CREATE INDEX IF NOT EXISTS idx_agent_events_timestamp ON agent_events(timestamp);
   `);
+
+  // Actions, terminals, runbooks and updates (src/operate).
+  const sessionColumns = database.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>;
+  if (!sessionColumns.some((c) => c.name === 'step_up_at')) database.exec('ALTER TABLE sessions ADD COLUMN step_up_at INTEGER');
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS operators (
+      agent_id TEXT PRIMARY KEY,
+      key TEXT NOT NULL,          -- the host's identity key as first seen
+      new_key TEXT,               -- another one that turned up since
+      description TEXT,           -- JSON: what the host allows and has
+      seen_at INTEGER NOT NULL,
+      FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS operations (
+      id TEXT PRIMARY KEY,
+      action TEXT NOT NULL,
+      host TEXT NOT NULL,
+      host_name TEXT NOT NULL,
+      agent_id TEXT NOT NULL DEFAULT '',
+      args TEXT NOT NULL,
+      label TEXT NOT NULL,
+      status TEXT NOT NULL,       -- running, ok, failed, unknown
+      message TEXT NOT NULL DEFAULT '',
+      exit INTEGER,
+      output BLOB,
+      output_from INTEGER NOT NULL DEFAULT 0,
+      by TEXT NOT NULL,
+      run_id INTEGER,
+      created_at INTEGER NOT NULL,
+      ended_at INTEGER,
+      simulated INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_operations_created ON operations(created_at);
+    CREATE INDEX IF NOT EXISTS idx_operations_running ON operations(status) WHERE status = 'running';
+    CREATE TABLE IF NOT EXISTS host_updates (
+      host TEXT PRIMARY KEY,
+      list TEXT NOT NULL,         -- JSON: manager, packages, restart
+      checked_at INTEGER NOT NULL,
+      simulated INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS runbooks (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 0,  -- whether its triggers start it
+      book TEXT NOT NULL,         -- JSON
+      updated_by TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      triggered_at INTEGER,       -- last start by a trigger, or when it was switched on
+      simulated INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      runbook_id TEXT,
+      name TEXT NOT NULL,
+      cause TEXT NOT NULL,        -- manual, schedule, alert, rollout
+      alert_id INTEGER,
+      status TEXT NOT NULL,       -- approval, running, ok, failed, cancelled
+      message TEXT NOT NULL DEFAULT '',
+      steps TEXT NOT NULL,        -- JSON: the steps as they were when it started
+      state TEXT NOT NULL,        -- JSON: how far each host is
+      by TEXT NOT NULL,
+      approved_by TEXT,
+      created_at INTEGER NOT NULL,
+      ended_at INTEGER,
+      simulated INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_runs_created ON runs(created_at);
+    CREATE INDEX IF NOT EXISTS idx_runs_open ON runs(status) WHERE status IN ('approval', 'running');
+    CREATE TABLE IF NOT EXISTS terminal_sessions (
+      id TEXT PRIMARY KEY,
+      host TEXT NOT NULL,
+      host_name TEXT NOT NULL,
+      container TEXT NOT NULL DEFAULT '',
+      login TEXT NOT NULL DEFAULT '',
+      user_id TEXT NOT NULL,
+      by TEXT NOT NULL,
+      ip TEXT NOT NULL DEFAULT '',
+      started_at INTEGER NOT NULL,
+      ended_at INTEGER,
+      ending TEXT NOT NULL DEFAULT '',
+      recording INTEGER NOT NULL DEFAULT 0,
+      simulated INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_terminal_sessions_started ON terminal_sessions(started_at);
+  `);
+
+  // Dashboards, wallboards and the status page (src/boards).
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS boards (
+      id TEXT PRIMARY KEY,
+      owner_id TEXT,              -- null once that person is gone
+      shared INTEGER NOT NULL DEFAULT 0,
+      name TEXT NOT NULL,
+      board TEXT NOT NULL,        -- JSON
+      version INTEGER NOT NULL DEFAULT 1,
+      updated_by TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      simulated INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_boards_owner ON boards(owner_id);
+    CREATE TABLE IF NOT EXISTS walls (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      wall TEXT NOT NULL,         -- JSON: name, boards, seconds, theme
+      created_by TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      seen_at INTEGER,
+      simulated INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS status_days (
+      item TEXT NOT NULL,         -- what the status page watches, e.g. container:nas/plex
+      day TEXT NOT NULL,          -- in the page's time zone
+      good REAL NOT NULL,         -- minutes it worked
+      total REAL NOT NULL,        -- minutes it was looked at
+      simulated INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (item, day, simulated)
+    );
+  `);
 }
 
 let lastPruneAt = 0;

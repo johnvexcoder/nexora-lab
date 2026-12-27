@@ -47,7 +47,7 @@ export async function evaluate(rule: Rule, world: World): Promise<Reading[]> {
     case 'metric':
       return thresholds(condition, hosts, world);
     case 'absence':
-      return condition.subject === 'host' ? silentHosts(condition, hosts, world) : stoppedContainers(condition, hosts, world);
+      return { host: silentHosts, container: stoppedContainers, health: unhealthyContainers }[condition.subject](condition, hosts, world);
     case 'log':
       return logCounts(condition, hosts, rule.hosts.length > 0 && !rule.except, world);
     case 'anomaly':
@@ -117,6 +117,22 @@ function stoppedContainers(c: ConditionOf<'absence'>, hosts: HostRef[], { now }:
   });
 }
 
+/** When each container began to fail its health check. Starts over with this process. */
+const unhealthySince = new Map<string, number>();
+
+function unhealthyContainers(c: ConditionOf<'absence'>, hosts: HostRef[], { now }: World): Reading[] {
+  const wanted = containerMatcher(c.containers);
+  return hosts.flatMap((host) =>
+    host.containers
+      .filter((x) => wanted(x.name) && x.health && x.health !== 'none')
+      .map((x) => {
+        const since = unhealthySince.get(`${host.key}\n${x.name}`);
+        const state = !host.online ? 'hold' : since === undefined ? 'clear' : now - since >= c.minutes * MIN ? 'firing' : 'hold';
+        return { host, resource: x.name, state: state as Reading['state'], value: null, summary: `Unhealthy for ${formatMinutes(c.minutes)}`, since: since ?? now };
+      }),
+  );
+}
+
 /**
  * Remember which containers ran, to tell one that stopped from one that never
  * did. One that was removed is forgotten.
@@ -129,6 +145,11 @@ export function noteContainers(hosts: HostRef[], now: number): void {
   db.transaction(() => {
     for (const host of hosts) {
       if (!host.online || host.containers.length === 0) continue;
+      for (const { name, running, health } of host.containers) {
+        const key = `${host.key}\n${name}`;
+        if (!running || health !== 'unhealthy') unhealthySince.delete(key);
+        else if (!unhealthySince.has(key)) unhealthySince.set(key, now);
+      }
       const before = new Map((known.all(host.key) as Array<{ name: string; stopped_at: number | null }>).map((r) => [r.name, r.stopped_at]));
       for (const { name, running } of host.containers) {
         const stoppedAt = before.get(name);

@@ -3,7 +3,8 @@ import type { MetricSnapshot, Notification } from '@/types';
 import { useTelemetryStore } from '@/store/telemetry';
 import { useNotificationStore } from '@/store/notifications';
 
-const WS_URL = (import.meta.env.VITE_WS_URL ?? '').trim() || (() => {
+/** Where the WebSockets are; terminals have theirs below it. */
+export const WS_URL = (import.meta.env.VITE_WS_URL ?? '').trim() || (() => {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   return `${proto}://${location.host}/ws`;
 })();
@@ -17,6 +18,10 @@ type WsMessage =
   | { type: 'notifications'; data: Notification[] }
   /** Incidents, rules or silences changed; ask for what you show. */
   | { type: 'alerts' }
+  /** The same for actions, runs, runbooks and updates. */
+  | { type: 'operate' }
+  /** Dashboards, screens or the status page. */
+  | { type: 'boards' }
   | { type: 'ping'; data: { ts: number } }
   | { type: 'pong' };
 
@@ -112,7 +117,9 @@ function open(): void {
   ws.onopen = () => {
     if (ws !== socket) return; // a newer socket took over
     // Whatever happened while we were away was not announced to us
-    if (reconnectAttempt > 0) void queryClient.invalidateQueries({ queryKey: ['alerts'] });
+    if (reconnectAttempt > 0) {
+      for (const what of ['alerts', 'operate', 'boards']) void queryClient.invalidateQueries({ queryKey: [what] });
+    }
     reconnectDelay = INITIAL_BACKOFF_MS;
     reconnectAttempt = 0;
     nextRetryAt = 0;
@@ -139,8 +146,8 @@ function open(): void {
         if (telemetryFrame === undefined) telemetryFrame = window.requestAnimationFrame(flushTelemetry);
       } else if (msg.type === 'notifications') {
         useNotificationStore.getState().ingest(msg.data);
-      } else if (msg.type === 'alerts') {
-        void queryClient.invalidateQueries({ queryKey: ['alerts'] });
+      } else if (msg.type === 'alerts' || msg.type === 'operate' || msg.type === 'boards') {
+        void queryClient.invalidateQueries({ queryKey: [msg.type] });
       }
     } catch {
       // ignore malformed frames

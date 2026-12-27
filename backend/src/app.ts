@@ -5,10 +5,13 @@ import { createAuthRouter } from './auth/routes';
 import { createAdminRouter } from './admin/routes';
 import { createAgentRouter } from './routes/agent';
 import { createAlertsRouter } from './routes/alerts';
+import { createBoardsRouter, createStatusRouter, createWallRouter, createWallsRouter } from './routes/boards';
+import { wallMayRead } from './boards/walls';
 import { createLogsRouter } from './routes/logs';
 import { createMetricsRouter, createPrometheusHandler } from './routes/metrics';
+import { createOperateRouter } from './routes/operate';
 import { securityHeaders } from './security/headers';
-import { mutationGuard } from './security/middleware';
+import { allowScreens, mutationGuard } from './security/middleware';
 import { config } from './config';
 import crypto from 'node:crypto';
 import { hit } from './security/rateLimit';
@@ -76,6 +79,8 @@ export function createApp(ctx: ApiContext): Express {
     next();
   });
 
+  allowScreens((req) => wallMayRead(req, ctx.metrics));
+
   // Global mutation guard: CSRF + read-only/emergency/safe modes.
   app.use('/api', mutationGuard);
 
@@ -88,6 +93,11 @@ export function createApp(ctx: ApiContext): Express {
   app.use('/api/metrics', createMetricsRouter(ctx.metrics));
   app.use('/api/logs', createLogsRouter(ctx.metrics));
   app.use('/api/alerts', createAlertsRouter(ctx.metrics));
+  app.use('/api/operate', createOperateRouter(ctx.metrics));
+  app.use('/api/boards', createBoardsRouter(ctx.metrics));
+  app.use('/api/walls', createWallsRouter());
+  app.use('/api/wall', createWallRouter(ctx.metrics));
+  app.use('/api/status', createStatusRouter(ctx.metrics));
   app.use('/api', createRouter(ctx));
 
   // SPA-ish friendly 404 for unknown API routes.

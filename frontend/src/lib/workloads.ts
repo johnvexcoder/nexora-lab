@@ -22,6 +22,8 @@ export interface WorkloadRow {
   /** Host this workload runs on, when known. */
   hostId: string | null;
   hostName: string;
+  /** The guest's own id, as a host; null for containers. */
+  guestId: string | null;
   /** OS label for guests, image for containers. */
   detail: string;
   distro: Distro | null;
@@ -55,6 +57,7 @@ export function buildWorkloads(rows: HostRow[], profiles: DockerProfileLike[]): 
         running: up,
         hostId: r.parentId,
         hostName: r.parentName ?? '—',
+        guestId: r.id,
         detail: distroLabel(r.distro),
         distro: r.distro,
         href: `/servers/${encodeURIComponent(r.id)}`,
@@ -74,6 +77,7 @@ export function buildWorkloads(rows: HostRow[], profiles: DockerProfileLike[]): 
       running: c.running,
       hostId: host?.id ?? null,
       hostName: host?.name ?? p.hostName,
+      guestId: null,
       detail: c.image,
       distro: null,
       href: containerLogsPath(host?.hostname || p.hostName, c.name),

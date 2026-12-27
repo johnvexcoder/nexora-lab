@@ -161,23 +161,25 @@ export function buildTopology(
     });
 
     // 4. Docker Containers attached directly to their parent Docker VM
-    const containers = MOCK_SERVER_CONTAINERS[spec.id] || [];
-    for (const c of containers) {
+    const runtime = getRuntime(spec.id);
+    const containers = runtime?.containers ?? MOCK_SERVER_CONTAINERS[spec.id] ?? [];
+    for (const { running: started, ...c } of containers) {
+      const running = started && runtime?.status !== 'offline';
       const containerNodeId = `docker-${c.id}`;
       mkNode(containerNodeId, undefined, c.name, 'container', spec.id);
       
       const node = nodeById.get(containerNodeId);
       if (node) {
         node.ip = spec.ip;
-        node.status = c.running ? 'online' : 'offline';
-        node.health = c.running ? 100 : 0;
+        node.status = running ? 'online' : 'offline';
+        node.health = running ? 100 : 0;
       }
 
       links.push({
         id: `${spec.id}-${containerNodeId}`,
         source: spec.id,
         target: containerNodeId,
-        status: c.running ? 'healthy' : 'warning',
+        status: running ? 'healthy' : 'warning',
         latencyMs: 0.05,
         throughputMbps: 1000,
         jitterMs: 0.01,

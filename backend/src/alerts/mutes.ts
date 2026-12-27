@@ -15,7 +15,7 @@ const MAX_MUTES = 200;
 /** Ended ones stay listed this long. */
 const KEEP_MS = 30 * DAY_MS;
 
-function isTimeZone(tz: string): boolean {
+export function isTimeZone(tz: string): boolean {
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: tz });
     return true;
@@ -80,6 +80,19 @@ function wallClock(ts: number, timeZone: string): number {
 function momentOf(wall: number, timeZone: string): number {
   const guess = wall - (wallClock(wall, timeZone) - wall);
   return guess - (wallClock(guess, timeZone) - wall);
+}
+
+/** The next time after `after` that clocks in a time zone show `at` on one of these weekdays; with `monthly` only the first of them in a month. */
+export function nextTime(s: { days: number[]; at: string; timeZone: string; monthly?: boolean }, after: number): number {
+  const [hour, minute] = s.at.split(':').map(Number);
+  const today = Math.floor(wallClock(after, s.timeZone) / DAY_MS) * DAY_MS;
+  for (let day = 0; day <= 62; day++) {
+    const date = today + day * DAY_MS;
+    if (!s.days.includes(new Date(date).getUTCDay()) || (s.monthly && new Date(date).getUTCDate() > 7)) continue;
+    const at = momentOf(date + (hour * 60 + minute) * MIN, s.timeZone);
+    if (at > after) return at;
+  }
+  return Infinity; // no weekday chosen
 }
 
 export interface Period {

@@ -31,7 +31,6 @@ export const FEATURES: FeatureDef[] = [
   { id: 'uptime_kuma_integration', label: 'Uptime Kuma Integration', description: 'Status page ingestion — connectivity test supported, ingestion pending', group: 'integrations', supported: true, defaultEnabled: true },
   { id: 'ai_assistant', label: 'AI Assistant', description: 'Conversational assistant (unsupported yet)', group: 'platform', supported: false, defaultEnabled: false },
   { id: 'experimental_features', label: 'Experimental Features', description: 'Unstable features behind this flag', group: 'platform', supported: false, defaultEnabled: false },
-  { id: 'wall_display_mode', label: 'Wall Display Mode', description: 'Kiosk-friendly read-only wall display (UI not implemented yet)', group: 'platform', supported: false, defaultEnabled: false },
   { id: 'guest_mode', label: 'Guest Mode', description: 'Allow unauthenticated read-only access (see Access settings)', group: 'platform', supported: true, defaultEnabled: false },
 ];
 
@@ -81,6 +80,10 @@ const DEFAULTS: SettingsMap = {
   'security.smtpTo': '',
   'access.guest.enabled': 'false',
   'access.guest.scopes': JSON.stringify(['serverStatus', 'serviceStatus', 'containers', 'cpu', 'ram', 'storage', 'temp', 'uptime']),
+  'terminal.record': 'true',
+  'terminal.recordingDays': '30',
+  'terminal.idleMinutes': '15',
+  'updates.autoCheck': 'true',
   'system.tags': JSON.stringify(['docker', 'ssh', 'containerd']),
   'backup.enabled': 'true',
   'backup.retentionDaily': '7',

@@ -33,6 +33,8 @@ import {
   revokeSessionByUser,
   listSessionsForUser,
   ipOf,
+  noteStepUp,
+  stepUpUntil,
   SESSION_COOKIE,
 } from '../security/session';
 import { generateCsrfToken, CSRF_COOKIE } from '../security/csrf';
@@ -462,6 +464,37 @@ export function createAuthRouter(): Router {
     const { secret, recoveryCodes } = setupTwoFactor(user.id);
     audit({ ts: Date.now(), userId: user.id, username: user.username, role: user.role, ip: req.ip, userAgent: req.headers['user-agent'], action: '2fa.recovery_regenerated', result: 'success' });
     res.json({ secret, recoveryCodes });
+  });
+
+  // --- Step-up: prove who you are again before something delicate ---
+
+  router.get('/step-up', requireAuth, (req: Request, res: Response) => {
+    res.json({ method: getTotpSecret(req.auth!.user.id) ? 'totp' : 'password', until: stepUpUntil(req.auth!.sessionId) });
+  });
+
+  router.post('/step-up', requireAuth, (req: Request, res: Response) => {
+    const { user, sessionId } = req.auth!;
+    const key = `step-up:${user.id}`;
+    const limit = hit(key, 5, 5 * 60_000);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSeconds));
+      res.status(429).json({ error: 'too_many_requests', message: `Too many tries. Wait ${Math.ceil(limit.retryAfterSeconds / 60)} min.` });
+      return;
+    }
+    const secret = getTotpSecret(user.id);
+    const row = getUserById(user.id)!;
+    const code = String(req.body?.code ?? '').replace(/\s/g, '');
+    const valid = secret
+      // A code somebody has just looked over a shoulder at works only once
+      ? verifyTotp(secret, code) && hit(`step-up-code:${user.id}:${code}`, 1, 3 * 60_000).allowed
+      : verifyPassword(String(req.body?.password ?? ''), row.password_salt, row.password_hash);
+    audit({ ts: Date.now(), userId: user.id, username: user.username, role: user.role, ip: req.ip, userAgent: req.headers['user-agent'], action: 'step_up', target: secret ? 'totp' : 'password', result: valid ? 'success' : 'failure' });
+    if (!valid) {
+      res.status(400).json({ error: secret ? 'invalid_2fa' : 'current_password_incorrect', message: secret ? 'That code is not right.' : 'That password is not right.' });
+      return;
+    }
+    clearRateLimit(key);
+    res.json({ until: noteStepUp(sessionId) });
   });
 
   // --- Email OTP 2FA (challenge helpers for the login flow) ---

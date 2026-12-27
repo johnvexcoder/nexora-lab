@@ -27,6 +27,24 @@ import type {
   RulesResponse,
 } from '@/types/alerts';
 import type {
+  ActionPreview,
+  ActionRequest,
+  Book,
+  HostService,
+  HostUpdates,
+  HostUpdateSummary,
+  OperateHost,
+  Operation,
+  OperationOutput,
+  Plan,
+  RolloutInput,
+  Run,
+  Runbook,
+  RunDetail,
+  TerminalSession,
+} from '@/types/operate';
+import type { Board, BoardDetail, BoardSummary, BoardTemplate, PlaceHost, PublicStatusPage, StatusPageInput, Wall, WallInput, WallShow } from '@/types/boards';
+import type {
   BootStats,
   ClusterInfo,
   GlobalHealth,
@@ -115,6 +133,38 @@ export const endpoints = {
     saveSettings: (settings: { baseUrl: string }) => api.put<{ ok: true }>('/alerts/settings', settings),
   },
 
+  operate: {
+    hosts: () => api.get<{ hosts: OperateHost[]; halted: string | null }>('/operate/hosts'),
+    services: (host: string) => api.get<{ services: HostService[]; problem: string | null }>(`/operate/services?host=${encodeURIComponent(host)}`),
+
+    preview: (action: ActionRequest) => api.post<ActionPreview>('/operate/actions/preview', action),
+    start: (action: ActionRequest) => api.post<{ operation: Operation }>('/operate/actions', action),
+    operations: (params: URLSearchParams) => api.get<{ operations: Operation[]; more: boolean }>(`/operate/operations?${params}`),
+    operation: (id: string, from: number) => api.get<{ operation: Operation; output: OperationOutput }>(`/operate/operations/${encodeURIComponent(id)}?from=${from}`),
+
+    updates: () => api.get<{ hosts: HostUpdateSummary[] }>('/operate/updates'),
+    hostUpdates: (host: string) => api.get<HostUpdates>(`/operate/updates/${encodeURIComponent(host)}`),
+    checkUpdates: () => api.post<{ started: number }>('/operate/updates/check'),
+    planRollout: (rollout: RolloutInput) => api.post<{ stages: Plan }>('/operate/updates/rollout/plan', rollout),
+    startRollout: (rollout: RolloutInput) => api.post<{ id: number }>('/operate/updates/rollout', rollout),
+
+    runbooks: () => api.get<{ runbooks: Runbook[] }>('/operate/runbooks'),
+    createRunbook: (book: Book) => api.post<{ runbook: Runbook }>('/operate/runbooks', book),
+    updateRunbook: (id: string, book: Book) => api.put<{ runbook: Runbook }>(`/operate/runbooks/${encodeURIComponent(id)}`, book),
+    enableRunbook: (id: string, enabled: boolean) => api.put<{ runbook: Runbook }>(`/operate/runbooks/${encodeURIComponent(id)}/enabled`, { enabled }),
+    removeRunbook: (id: string) => api.delete<{ ok: true }>(`/operate/runbooks/${encodeURIComponent(id)}`),
+    planRunbook: (book: Book, hosts: string[], inputs: Record<string, string>) => api.post<{ stages: Plan }>('/operate/runbooks/plan', { book, hosts, inputs }),
+    startRunbook: (id: string, hosts: string[], inputs: Record<string, string>) => api.post<{ id: number }>(`/operate/runbooks/${encodeURIComponent(id)}/run`, { hosts, inputs }),
+
+    runs: (params: URLSearchParams) => api.get<{ runs: Run[]; more: boolean }>(`/operate/runs?${params}`),
+    run: (id: number) => api.get<RunDetail>(`/operate/runs/${id}`),
+    actOnRun: (id: number, action: 'approve' | 'cancel') => api.post<{ ok: true }>(`/operate/runs/${id}/${action}`),
+
+    terminals: (params: URLSearchParams) => api.get<{ terminals: TerminalSession[]; more: boolean }>(`/operate/terminals?${params}`),
+    openTerminal: (body: { host: string; container: string; cols: number; rows: number }) => api.post<{ ticket: string }>('/operate/terminals', body),
+    recording: (id: string) => api.text(`/operate/terminals/${encodeURIComponent(id)}/recording`),
+  },
+
   logs: {
     overview: () => api.get<LogOverview>('/logs/overview'),
     search: (params: URLSearchParams) => api.get<LogSearchPage>(`/logs/search?${params}`),
@@ -139,6 +189,39 @@ export const endpoints = {
       priority?: string;
       fromName?: string;
     }) => api.post<{ ok: true; notification?: Notification }>('/notifications/dispatch-note', body),
+  },
+
+  boards: {
+    list: () => api.get<{ boards: BoardSummary[] }>('/boards'),
+    templates: () => api.get<{ templates: BoardTemplate[] }>('/boards/templates'),
+    places: () => api.get<{ hosts: PlaceHost[] }>('/boards/places'),
+    get: (id: string) => api.get<BoardDetail>(`/boards/${encodeURIComponent(id)}`),
+    create: (board: Board, shared: boolean) => api.post<BoardDetail>('/boards', { board, shared }),
+    save: (id: string, board: Board, version: number) => api.put<BoardDetail>(`/boards/${encodeURIComponent(id)}`, { board, version }),
+    share: (id: string, shared: boolean) => api.put<{ id: string; shared: boolean; mine: boolean }>(`/boards/${encodeURIComponent(id)}/shared`, { shared }),
+    remove: (id: string) => api.delete<{ ok: true }>(`/boards/${encodeURIComponent(id)}`),
+  },
+
+  walls: {
+    list: () => api.get<{ walls: Wall[] }>('/walls'),
+    create: (wall: WallInput) => api.post<{ wall: Wall; token: string }>('/walls', wall),
+    save: (id: string, wall: WallInput) => api.put<{ wall: Wall }>(`/walls/${encodeURIComponent(id)}`, wall),
+    newLink: (id: string) => api.post<{ token: string }>(`/walls/${encodeURIComponent(id)}/token`),
+    remove: (id: string) => api.delete<{ ok: true }>(`/walls/${encodeURIComponent(id)}`),
+  },
+
+  /** What a screen on the wall asks for. */
+  wall: {
+    start: (token: string) => api.post<{ ok: true }>('/wall/session', { token }),
+    show: () => api.get<WallShow>('/wall'),
+    preview: (id: string) => api.get<WallShow>(`/wall/preview/${encodeURIComponent(id)}`),
+  },
+
+  statusPage: {
+    show: () => api.get<PublicStatusPage>('/status'),
+    setup: () => api.get<{ page: StatusPageInput; version: number }>('/status/page'),
+    save: (page: StatusPageInput, version: number) => api.put<{ page: StatusPageInput; version: number }>('/status/page', { page, version }),
+    preview: (page: StatusPageInput) => api.post<PublicStatusPage>('/status/preview', page),
   },
 
   users: {
@@ -166,6 +249,8 @@ export const endpoints = {
       twoFactorMethod?: string;
     }) => api.post<LoginResponse>('/auth/login', body),
     logout: () => api.post<{ ok: true }>('/auth/logout'),
+    stepUp: () => api.get<{ method: 'totp' | 'password'; until: number | null }>('/auth/step-up'),
+    confirmStepUp: (body: { code: string } | { password: string }) => api.post<{ until: number }>('/auth/step-up', body),
     changePassword: (body: { currentPassword: string; newPassword: string }) =>
       api.post<{ ok: true }>('/auth/change-password', body),
     sessions: () => api.get<{ sessions: UserSession[] }>('/auth/sessions'),

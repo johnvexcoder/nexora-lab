@@ -184,7 +184,7 @@ export default function ServersPage() {
                   {c.online}/{c.serverIds.length} nodes online · health {Math.round(c.health)}%
                 </div>
               </div>
-              <StatusBar online={c.online} degraded={c.degraded} offline={c.offline} className="w-20" />
+              <StatusBar online={c.online} degraded={c.degraded} offline={c.offline} className="w-20! shrink-0" />
             </div>
           ))}
         </div>

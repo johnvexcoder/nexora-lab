@@ -102,6 +102,8 @@ export interface MetricSnapshot {
 
 export interface ServerRuntime {
   spec: ServerSpec;
+  /** What its agent calls it, when it has one. */
+  agentHostId?: string;
   status: ServerStatus;
   reachability: Reachability;
   health: number;

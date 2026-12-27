@@ -2,15 +2,16 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Command } from 'cmdk';
-import { Bell, CornerDownLeft, Keyboard, Moon, PanelLeft, Rows3, ScrollText, Search, Server, Sun, Zap } from 'lucide-react';
+import { Bell, CornerDownLeft, Keyboard, LayoutGrid, Moon, PanelLeft, Rows3, ScrollText, Search, Server, Sun, Zap } from 'lucide-react';
 import { endpoints } from '@/api/endpoints';
 import { StatusDot } from '@/components/ui/Status';
 import { Kbd } from '@/components/ui/primitives';
+import { useBoards } from '@/hooks/useBoards';
 import { useSavedLogQueries } from '@/hooks/useLogs';
+import { useNavGroups } from '@/hooks/useNavigation';
 import { useTelemetry } from '@/hooks/useTelemetry';
 import { fieldFilter } from '@/lib/logQuery';
 import { logsPath } from '@/lib/logs';
-import { NAV_ITEMS } from '@/lib/navigation';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/store/auth';
 import { useTheme } from '@/store/theme';
@@ -79,6 +80,7 @@ export function CommandPalette() {
   const { appearance, density, setAppearance, setDensity } = useTheme();
   const navigate = useNavigate();
   const { servers } = useTelemetry();
+  const pages = useNavGroups().flatMap((g) => g.items);
   const [query, setQuery] = useState('');
 
   useEffect(() => {
@@ -96,6 +98,7 @@ export function CommandPalette() {
 
   const canReadLogs = useAuthStore((s) => s.has)('logs.view');
   const { data: saved } = useSavedLogQueries(open && canReadLogs);
+  const boards = useBoards(open).data?.boards ?? [];
   // Only once logs are what is being asked for, or every host shows up twice
   const wantsLogs = canReadLogs && /^logs?\b/i.test(trimmed);
 
@@ -137,7 +140,7 @@ export function CommandPalette() {
         </Command.Empty>
 
         <Command.Group heading="Navigate" className={GROUP}>
-          {NAV_ITEMS.map((item) => {
+          {pages.map((item) => {
             const Icon = item.icon;
             return (
               <Item
@@ -177,6 +180,14 @@ export function CommandPalette() {
                   </span>
                 }
               />
+            ))}
+          </Command.Group>
+        )}
+
+        {boards.length > 0 && (
+          <Command.Group heading="Dashboards" className={GROUP}>
+            {boards.map((b) => (
+              <Item key={b.id} value={`dashboard ${b.name} ${b.id}`} keywords={[b.description]} onSelect={() => run(() => navigate(`/boards/${b.id}`))} icon={<LayoutGrid />} title={b.name} subtitle={b.description} />
             ))}
           </Command.Group>
         )}
