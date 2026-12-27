@@ -334,7 +334,8 @@ describe('usual range', () => {
     Array.from({ length: (days * DAY) / STEP }, (_, i) => {
       const ts = grid.from + i * STEP;
       const hour = (ts % DAY) / HOUR;
-      const day = Math.floor((T0 - ts) / DAY);
+      // Whole days, or a test that runs around noon spreads one bad day over two
+      const day = Math.floor(T0 / DAY) - Math.floor(ts / DAY);
       const t = tweak(day, hour);
       return t !== undefined ? t : (hour >= 2 && hour < 3 ? 70 : 10) + (i % 5);
     });
@@ -638,6 +639,42 @@ describe('channels', () => {
     await assert.rejects(sendTo(id), /redirect/);
     const dead = addChannel('x', 'webhook', { url: 'http://127.0.0.1:1/path-with-sekrit' });
     await assert.rejects(sendTo(dead), (err: Error) => /could not be reached/.test(err.message) && !err.message.includes('sekrit'));
+  });
+
+  it('does not send to cloud metadata, and to its own machine only in development', async () => {
+    const { refusal } = await import('../security/outbound');
+    const port = new URL(chatUrl).port;
+    const hook = (url: string) => sendTo(addChannel(url, 'webhook', { url }));
+    const never = ['http://169.254.169.254/latest', 'http://[::ffff:169.254.169.254]/', 'http://[fe80::1]/', 'http://[fd00:ec2::254]/', `http://0.0.0.0:${port}/`, `http://0:${port}/`, `http://[::]:${port}/`];
+    // Other ways to write 127.0.0.1, and a name that only turns into it on lookup
+    const own = [chatUrl, `http://2130706433:${port}/`, `http://0x7f.1:${port}/`, `http://[::ffff:127.0.0.1]:${port}/`, 'http://[::1]/', `http://localhost:${port}/`];
+
+    for (const url of never) await assert.rejects(hook(url), (err: import('../alerts/channels').DeliveryError) => err.permanent && /does not send/.test(err.message), url);
+    config.deploymentProfile = 'lan';
+    try {
+      for (const url of never) await assert.rejects(hook(url), /does not send/, url);
+      for (const url of own) await assert.rejects(hook(url), (err: import('../alerts/channels').DeliveryError) => err.permanent && /own machine/.test(err.message), url);
+      // The local network is where these services are
+      for (const ip of ['192.168.1.20', '10.0.0.5', '172.17.0.1', '100.64.0.7', 'fd12::5', '1.1.1.1']) assert.equal(refusal(ip), null, ip);
+    } finally {
+      config.deploymentProfile = 'development';
+    }
+    assert.equal(inbox.length, 0);
+    await hook(`http://localhost:${port}/hook`);
+    assert.equal(inbox.length, 1);
+  });
+
+  it('checks every address a name has', async (t) => {
+    const { guardedLookup } = await import('../security/outbound');
+    const dns = (await import('node:dns')).default;
+    let found: import('node:dns').LookupAddress[] = [];
+    t.mock.method(dns, 'lookup', ((_host: string, options: { all?: boolean }, done: (...args: unknown[]) => void) => (options.all ? done(null, found) : done(null, found[0].address, found[0].family))) as never);
+    const look = (all: boolean) => new Promise((resolve) => guardedLookup('gotify.lan', { all }, (err, address) => resolve(err ? err.message : address)));
+
+    found = [{ address: '192.168.1.20', family: 4 }];
+    assert.deepEqual([await look(false), await look(true)], ['192.168.1.20', found]);
+    found = [{ address: '192.168.1.20', family: 4 }, { address: '169.254.169.254', family: 4 }];
+    assert.match(String(await look(true)), /does not send/);
   });
 
   it('routes by severity and host, and tells only those who knew that it is over', async () => {

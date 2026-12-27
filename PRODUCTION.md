@@ -211,6 +211,7 @@ Add them under **Alerts → Channels**: ntfy, Gotify, Discord, Slack, Telegram, 
 
 - **After an upgrade,** Telegram, the mail server and any notification integrations you had are listed as channels. Look over what each of them receives.
 - **Links in messages:** enter the address of your dashboard on the same page. Without it, messages have no link.
+- **A service on the same machine as Nexora** needs its address in your network, such as `http://192.168.1.20:8080`. `localhost` means Nexora's own container, so channels do not send there, nor to link-local addresses such as `169.254.169.254`.
 - **When a service is down,** messages wait in the database and are tried again for up to 24 hours. The channel shows the last error.
 - **Webhooks** get JSON with `event` (`firing`, `update`, `reminder`, `resolved`, `system` or `test`), `severity`, `title`, `text`, `sentAt` and, for incidents, `url` and `incident`. With a signing key set, the header `X-Nexora-Signature: sha256=…` holds the HMAC-SHA256 of the body.
 - **Nexora can't report its own outage.** Have something outside of it, such as Uptime Kuma on another machine, watch `/api/health`.

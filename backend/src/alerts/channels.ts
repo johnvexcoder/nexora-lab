@@ -4,6 +4,7 @@ import https from 'node:https';
 import { z } from 'zod';
 import { config } from '../config';
 import { getDb } from '../db/database';
+import { checkUrlAddress, guardedLookup, RefusedAddressError } from '../security/outbound';
 import { getSetting } from '../security/settings';
 import { getSmtpConfig, sendEmail, smtpConfigured } from '../security/smtp';
 import { getIntegration, listIntegrations, secretValue } from '../services/integrations';
@@ -210,6 +211,17 @@ function post(url: string, body: unknown, headers: Record<string, string> = {}, 
   const target = new URL(url);
   const payload = JSON.stringify(body);
   return new Promise((resolve, reject) => {
+    const failed = (err: Error) => {
+      if (err instanceof DeliveryError) return reject(err);
+      if (err instanceof RefusedAddressError) return reject(new DeliveryError(err.message, true));
+      // Node's own messages name the host and port, which are no secret; paths never show up
+      reject(new DeliveryError(`could not be reached (${(err as NodeJS.ErrnoException).code ?? err.message})`, false));
+    };
+    try {
+      checkUrlAddress(target);
+    } catch (err) {
+      return failed(err as Error);
+    }
     const req = (target.protocol === 'https:' ? https : http).request(
       target,
       {
@@ -217,6 +229,7 @@ function post(url: string, body: unknown, headers: Record<string, string> = {}, 
         headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), 'User-Agent': 'Nexora', ...headers },
         timeout: TIMEOUT_MS,
         family,
+        lookup: guardedLookup,
       },
       (res) => {
         res.resume();
@@ -230,8 +243,7 @@ function post(url: string, body: unknown, headers: Record<string, string> = {}, 
       },
     );
     req.on('timeout', () => req.destroy(new DeliveryError('did not answer in time', false)));
-    // Node's own messages name the host and port, which are no secret; paths never show up
-    req.on('error', (err) => reject(err instanceof DeliveryError ? err : new DeliveryError(`could not be reached (${(err as NodeJS.ErrnoException).code ?? err.message})`, false)));
+    req.on('error', failed);
     req.end(payload);
   });
 }
