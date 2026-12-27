@@ -206,9 +206,7 @@ flowchart LR
 > [!NOTE]
 > Nexora Lab is a release candidate. It is well tested by its automated tests, but the full acceptance run on clean servers in [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) is still open. Keep it on a trusted network and keep backups.
 
-**You need**
-
-| | |
+| | You need |
 | --- | --- |
 | **System** | One Linux host, x86-64 or ARM64. Debian and Ubuntu are the main targets. |
 | **Software** | Git, OpenSSL, and Docker Engine with the Compose plugin |
@@ -405,7 +403,7 @@ More in [Troubleshooting and recovery](PRODUCTION.md#troubleshooting-and-recover
 
 ## Documentation
 
-| | |
+| Document | What it covers |
 | --- | --- |
 | **[PRODUCTION.md](PRODUCTION.md)** | Installing, HTTPS, metrics, logs, alerts, actions, dashboards, backups and recovery |
 | **[SETUP.md](SETUP.md)** | Working on the code |
