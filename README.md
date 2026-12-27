@@ -325,8 +325,7 @@ sudo nexora-agent operator allow containers services updates
 
 `nexora-agent operator help` lists all it can allow, and how to leave single containers or services out.
 
-> [!NOTE]
-> The install command downloads the newest [Nexora Agent release](https://github.com/johnvexcoder/nexora-agent/releases). Until the first v3 release is published there, [build the agent from source](https://github.com/johnvexcoder/nexora-agent#build-it-yourself).
+The install command downloads the newest [Nexora Agent release](https://github.com/johnvexcoder/nexora-agent/releases).
 
 **Using Proxmox VE?** The agent on a node covers temperatures, disks and ZFS. For VMs and LXC guests, also create a read-only API token in Proxmox and set `PROXMOX_HOST`, `PROXMOX_TOKEN_ID` and `PROXMOX_TOKEN_SECRET` in `.env`.
 
