@@ -31,7 +31,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     label: 'Respond',
-    items: [{ to: '/alerts', label: 'Alerts', icon: BellRing, chord: 'a', hint: 'Notifications and incidents' }],
+    items: [{ to: '/alerts', label: 'Alerts', icon: BellRing, chord: 'a', hint: 'Incidents, rules, silences and channels' }],
   },
   {
     label: 'Configure',

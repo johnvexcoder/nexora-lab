@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Activity, Box, ChartLine, Check, Copy, RefreshCw, ScrollText } from 'lucide-react';
+import { ActiveIncidents } from '@/components/alerts/ActiveIncidents';
 import { MetricChart, METRIC_DEFS } from '@/components/charts/MetricChart';
 import { HardwareTelemetry } from '@/components/hardware/HardwareTelemetry';
 import { HostTable } from '@/components/fleet/HostTable';
@@ -110,6 +111,8 @@ export default function ServerDetailPage() {
           </div>
         </div>
       </header>
+
+      <ActiveIncidents host={spec.id} />
 
       {/* KPIs */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">

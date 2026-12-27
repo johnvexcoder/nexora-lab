@@ -62,6 +62,8 @@ export function Modal({
     (initial ?? panel)?.focus();
 
     const onKey = (e: KeyboardEvent) => {
+      // A menu or picker open on top closes first
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
         onCloseRef.current();

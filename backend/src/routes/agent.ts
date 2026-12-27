@@ -532,7 +532,8 @@ export function ingestReport(agent: AgentRow, payload: unknown, req: IncomingMes
             id: `ntf-agent-stopped-${name}-${crypto.randomUUID()}`,
             title: 'Container Stopped',
             message: `Container "${name}" on agent ${agent.host_name} has stopped.\nImage: ${cur.image}`,
-            severity: 'critical',
+            // Whether it matters is up to the alert rules; this only records it
+            severity: 'warning',
             timestamp: now,
             read: false,
             serverId: `agent-${agent.host_id}`,

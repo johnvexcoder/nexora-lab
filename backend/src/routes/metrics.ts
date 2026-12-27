@@ -6,6 +6,8 @@ import { rawRetentionMs } from '../db/database';
 import { METRIC_KEYS, METRICS, type MetricKey } from '../metrics/catalog';
 import { renderPrometheus } from '../metrics/exposition';
 import { RANGE_MS, RANGES, type HistoryRange } from '../metrics/grid';
+import { ANOMALY_METRICS } from '../alerts/model';
+import { usualSeries, USUAL_DAYS } from '../metrics/usual';
 import { availableRanges, queryHistory, retentionMs, type HistoryResult } from '../metrics/history';
 import { victoriaEnabled, victoriaStatus } from '../metrics/victoria';
 import type { MetricsProvider } from '../providers/types';
@@ -15,6 +17,9 @@ import { hit } from '../security/rateLimit';
 
 const MIN_WINDOW_MS = 60_000;
 const MAX_HOSTS = 200;
+const MAX_USUAL_POINTS = 2_000;
+/** Hosts compared to their usual at once; each one reads two weeks of history. */
+const MAX_USUAL_HOSTS = 12;
 
 const timestamp = z.coerce.number().int().min(0).max(8_640_000_000_000_000);
 
@@ -30,6 +35,19 @@ const querySchema = z
   })
   .refine((q) => (q.from === undefined) === (q.to === undefined), 'from and to go together')
   .refine((q) => q.from === undefined || q.to! - q.from >= MIN_WINDOW_MS, 'the window must be at least a minute long');
+
+const usualSchema = z
+  .object({
+    metric: z.enum(ANOMALY_METRICS),
+    from: timestamp,
+    to: timestamp,
+    stepMs: z.coerce.number().int().min(1_000).max(7 * 86_400_000),
+    /** The host whose range to draw. */
+    band: z.string().max(256).optional(),
+    /** Hosts to look over for unusual periods. */
+    host: z.union([z.string(), z.array(z.string())]).transform((v) => [v].flat()).pipe(z.array(z.string().min(1).max(256)).max(MAX_HOSTS)),
+  })
+  .refine((q) => q.to > q.from && (q.to - q.from) / q.stepMs <= MAX_USUAL_POINTS, 'too many points');
 
 function visibleMetrics(): MetricKey[] {
   return METRIC_KEYS.filter((k) => k !== 'temp' || featureEnabled('temperature_monitoring'));
@@ -140,6 +158,34 @@ export function createMetricsRouter(provider: MetricsProvider): Router {
         series: series(current, q.metric, hosts),
         previous,
       });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  /** What is usual for each host at that time of day, on the grid of a chart. */
+  router.get('/usual', async (req: Request, res: Response, next) => {
+    const parsed = usualSchema.safeParse(req.query);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'invalid_query', details: parsed.error.issues.map((i) => `${i.path.join('.') || 'query'}: ${i.message}`) });
+      return;
+    }
+    const q = parsed.data;
+    if (!visibleMetrics().includes(q.metric)) {
+      res.status(403).json({ error: 'feature_disabled' });
+      return;
+    }
+    try {
+      const wanted = new Set([...(q.band ? [q.band] : []), ...q.host]);
+      const known = new Set(provider.getServers().map((s) => s.spec.id));
+      const grid = { from: q.from, to: q.to, stepMs: q.stepMs, count: Math.ceil((q.to - q.from) / q.stepMs) };
+      const hosts = [];
+      for (const id of [...wanted].filter((h) => known.has(h)).slice(0, MAX_USUAL_HOSTS)) {
+        const { low, high, periods } = await usualSeries(q.metric, id, grid, Date.now());
+        hosts.push({ hostId: id, known: high.some((v) => v !== null), periods, ...(id === q.band && { low, high }) });
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      res.json({ metric: q.metric, days: USUAL_DAYS, hosts });
     } catch (err) {
       next(err);
     }

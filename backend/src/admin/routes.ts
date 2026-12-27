@@ -424,8 +424,6 @@ export function createAdminRouter(): Router {
       kinds: Object.fromEntries(Object.entries(INTEGRATION_SECRET_FIELDS).map(([kind, fields]) => [kind, { secretFields: fields }])),
       featureMap: {
         uptime_kuma_integration: getBoolSetting('feature.uptime_kuma_integration'),
-        telegram_notifications: getBoolSetting('feature.telegram_notifications'),
-        email_notifications: getBoolSetting('feature.email_notifications'),
         prometheus_integration: getBoolSetting('feature.prometheus_integration'),
         ai_assistant: getBoolSetting('feature.ai_assistant'),
       },

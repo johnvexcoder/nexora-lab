@@ -1,15 +1,15 @@
 import { NavLink } from 'react-router-dom';
+import { useOpenIncidents } from '@/hooks/useAlerts';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { NAV_ITEMS } from '@/lib/navigation';
 import { cn } from '@/lib/utils';
-import { useNotificationStore } from '@/store/notifications';
 
 // Seven fit a phone. Settings is also in the account menu, so it gives way.
 const ITEMS = NAV_ITEMS.filter((item) => item.to !== '/settings');
 
 export function BottomNav() {
   const isMobile = useMediaQuery('(max-width: 1023px)');
-  const unread = useNotificationStore((s) => s.unread);
+  const incidents = useOpenIncidents();
 
   if (!isMobile) return null;
 
@@ -32,7 +32,7 @@ export function BottomNav() {
                 {isActive && <span className="absolute top-0 h-[2px] w-6 rounded-full bg-accent" />}
                 <span className="relative">
                   <Icon className={cn('size-5', isActive && 'text-accent')} strokeWidth={isActive ? 2.1 : 1.8} />
-                  {item.to === '/alerts' && unread > 0 && (
+                  {item.to === '/alerts' && incidents > 0 && (
                     <span className="absolute -right-1 -top-0.5 size-2 rounded-full bg-accent ring-2 ring-base-soft" />
                   )}
                 </span>

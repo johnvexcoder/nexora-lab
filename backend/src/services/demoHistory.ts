@@ -1,7 +1,7 @@
 import { config } from '../config';
 import { getDb, insertMetrics, rawRetentionMs } from '../db/database';
 import { ROLLUP_MS } from '../metrics/grid';
-import { SERVER_SPECS } from '../mock-data/servers';
+import { DEMO_DISK, SERVER_SPECS } from '../mock-data/servers';
 import { clamp, round } from '../telemetry/random';
 import type { MetricSnapshot, ServerSpec } from '../types';
 
@@ -14,6 +14,14 @@ const RAW_STEP_MS = 10_000;
 const DAY_MS = 86_400_000;
 /** One past outage, so availability and gaps have something to show. */
 const OUTAGE = { hostId: 'backup01', daysAgo: 9, hours: 3 };
+
+/** The outage as it was recorded, which can be longer ago than on the first day. */
+export function demoOutage(): { hostId: string; from: number; to: number } | null {
+  const { from, to } = getDb()
+    .prepare('SELECT MIN(ts) AS "from", MAX(ts) AS "to" FROM metrics_rollup WHERE server_id = ? AND up_n = 0 AND simulated = 1')
+    .get(OUTAGE.hostId) as { from: number | null; to: number | null };
+  return from === null || to === null ? null : { hostId: OUTAGE.hostId, from, to: to + ROLLUP_MS };
+}
 
 function seedOf(id: string): number {
   let h = 0;
@@ -40,7 +48,8 @@ function sample(spec: ServerSpec, ts: number, now: number, noise: number): Metri
 
   const cpu = clamp(p.baseCpu + p.cpuAmplitude * (0.5 * daily + 0.25 * drift + 0.45 * wave) + nightly * 25 + job * 18 + jitter(p.cpuNoise), 1, 98);
   const age = (now - ts) / DAY_MS;
-  const used = clamp(0.47 - age * (0.001 + (seed % 5) * 0.0005) + jitter(0.002), 0.05, 0.95);
+  const disk = DEMO_DISK[spec.id] ?? { used: 0.47, perDay: 0.001 + (seed % 5) * 0.0005 };
+  const used = clamp(disk.used - age * disk.perDay + jitter(0.002), 0.05, 0.95);
   const traffic = 0.85 + 0.25 * daily + nightly * 1.5 + jitter(0.15);
   const outageStart = Math.floor(now / DAY_MS) * DAY_MS - OUTAGE.daysAgo * DAY_MS;
   const down = spec.id === OUTAGE.hostId && ts >= outageStart && ts < outageStart + OUTAGE.hours * 3_600_000;

@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { getDb } from '../db/database';
+import { listRules, replaceRules } from '../alerts/store';
+import type { Rule } from '../alerts/model';
 import { getAllSettings, getFeaturesMap, setSetting, getBoolSetting, type SettingsMap } from '../security/settings';
 
 export interface SnapshotData {
@@ -15,6 +17,9 @@ export interface SnapshotData {
     configured: boolean;
     config: unknown;
   }>;
+  /** Missing in snapshots from before there were alert rules. */
+  alertRules?: Rule[];
+  alertRoutes?: Array<Record<string, string | number>>;
   security: {
     readOnly: boolean;
     safeMode: boolean;
@@ -53,6 +58,8 @@ export function captureSnapshot(name: string, createdBy: string | null, note?: s
     settings: getAllSettings(),
     features: getFeaturesMap(),
     integrations,
+    alertRules: listRules(),
+    alertRoutes: getDb().prepare('SELECT * FROM alert_routes').all() as Array<Record<string, string | number>>,
     security: {
       readOnly: getBoolSetting('security.readOnly'),
       safeMode: getBoolSetting('security.safeMode'),
@@ -120,6 +127,16 @@ export function restoreSnapshot(id: string, by: string | null): { restored: bool
         Date.now(),
       );
       void existingIds;
+    }
+
+    if (snapshot.alertRules) replaceRules(snapshot.alertRules);
+    if (snapshot.alertRoutes) {
+      db.prepare('DELETE FROM alert_routes').run();
+      const put = db.prepare(
+        `INSERT INTO alert_routes (channel_id, enabled, min_severity, hosts, resolved, system, repeat_minutes)
+         VALUES (@channel_id, @enabled, @min_severity, @hosts, @resolved, @system, @repeat_minutes)`,
+      );
+      for (const route of snapshot.alertRoutes) put.run(route);
     }
   });
   tx();

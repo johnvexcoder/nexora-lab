@@ -1,4 +1,4 @@
-import { SERVER_SPECS, INITIAL_UPTIME_SECONDS, MOCK_SERVER_CONTAINERS } from '../mock-data/servers';
+import { DEMO_DISK, SERVER_SPECS, INITIAL_UPTIME_SECONDS, MOCK_SERVER_CONTAINERS } from '../mock-data/servers';
 import type { MetricSnapshot, ServerRuntime, ServerSpec, NetworkLink, NetworkNode, SensorConfig, SensorReading, SensorKind } from '../types';
 import { clamp, jitter, lerp, round, smoothNoise, applyBurst } from './random';
 import { buildTopology, NODE_TO_SERVER } from '../mock-data/network';
@@ -23,7 +23,7 @@ export class TelemetryEngine {
   private initServer(spec: ServerSpec): ServerRuntime {
     const p = spec.profile;
     const ramUsedGb = round(p.baseRamGb * (0.95 + Math.random() * 0.1), 2);
-    const diskUsedGb = round(spec.diskTotalGb * (0.42 + Math.random() * 0.1), 0);
+    const diskUsedGb = round(spec.diskTotalGb * (DEMO_DISK[spec.id]?.used ?? 0.42 + Math.random() * 0.1), 0);
     const net = 100; // history window length
 
     const containers = MOCK_SERVER_CONTAINERS[spec.id]

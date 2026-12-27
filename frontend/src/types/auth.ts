@@ -71,7 +71,7 @@ export interface FeatureStatus {
   id: string;
   label: string;
   description: string;
-  group: 'infrastructure' | 'integrations' | 'notifications' | 'platform';
+  group: 'infrastructure' | 'integrations' | 'platform';
   enabled: boolean;
   supported: boolean;
 }
@@ -102,7 +102,7 @@ export interface SnapshotMeta {
   createdBy: string | null;
 }
 
-export type IntegrationKind = 'uptime_kuma' | 'telegram' | 'email' | 'prometheus' | 'ai_assistant';
+export type IntegrationKind = string;
 
 export interface IntegrationPublic {
   id: string;

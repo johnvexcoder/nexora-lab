@@ -9,8 +9,10 @@ import { EmptyState, ErrorState, ForbiddenState } from '@/components/ui/StateVie
 import { Skeleton } from '@/components/ui/Status';
 import { Segmented } from '@/components/ui/primitives';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
-import { useAvailableRanges, useMetricsCatalog, useMetricsQuery } from '@/hooks/useMetrics';
+import { useAvailableRanges, useMetricsCatalog, useMetricsQuery, useUsual } from '@/hooks/useMetrics';
+import { canBeUnusual, formatSpan } from '@/lib/alerts';
 import {
+  alignBand,
   assignSlots,
   defaultHosts,
   EMPTY_SLOTS,
@@ -30,7 +32,11 @@ import { fieldFilter } from '@/lib/logQuery';
 import { logsPath } from '@/lib/logs';
 import { cn } from '@/lib/utils';
 import { TIME_RANGES, useTimeRange } from '@/store/timeRange';
-import type { HistoryMetric, HistoryRange, MetricsCatalog, MetricSeries } from '@/types';
+import type { HistoryMetric, HistoryRange, MetricsCatalog, MetricSeries, UnusualPeriod, UsualResult } from '@/types';
+
+/** Beyond this one point covers so much that a usual range says little. */
+const USUAL_MAX_MS = 30 * 86_400_000;
+const NO_PERIODS: UnusualPeriod[] = [];
 
 type SortKey = 'name' | 'avg' | 'min' | 'max' | 'last' | 'delta';
 
@@ -92,6 +98,19 @@ export default function ExplorePage() {
       return series ? [{ hostId: series.hostId, name: series.name, slot, values: series.values, previous: previousById.get(series.hostId)?.values ?? null }] : [];
     });
   }, [data, previousById, slotKey]);
+
+  // Peaks lie above the usual range by nature: it is made of averages
+  const canBand = agg === 'avg' && canBeUnusual(metric) && data !== undefined && data.to - data.from <= USUAL_MAX_MS;
+  const single = plotted.length === 1 ? plotted[0] : null;
+  const usual = useUsual(data, plotted.map((h) => h.hostId), single?.hostId ?? null, canBand && !isPlaceholderData);
+  const judged = canBand && usual.data?.metric === metric ? usual.data : undefined;
+  const [singleId, singleSlot] = [single?.hostId, single?.slot];
+  const band = useMemo(() => {
+    // Two sets of context behind one line are too many
+    const range = data && singleId !== undefined && !compare ? alignBand(judged, data, singleId) : null;
+    return range && singleSlot !== undefined ? { slot: singleSlot, ...range } : null;
+  }, [data, judged, singleId, singleSlot, compare]);
+  const shade = (singleId !== undefined && judged?.hosts.find((h) => h.hostId === singleId)?.periods) || NO_PERIODS;
 
   // A host that left the fleet must not hold a colour slot hostage
   const seated = data ? slots.map((id) => (plotted.some((p) => p.hostId === id) ? id : null)) : slots;
@@ -212,6 +231,12 @@ export default function ExplorePage() {
                     <span className="truncate">{h.name}</span>
                   </li>
                 ))}
+                {band && (
+                  <li className="flex items-center gap-1.5 text-text-muted">
+                    <span className="h-2.5 w-4 rounded-[2px]" style={{ background: `rgb(var(--series-${band.slot + 1}) / 0.2)` }} aria-hidden="true" />
+                    Usual range
+                  </li>
+                )}
                 {compare && data.previous && (
                   <li className="flex items-center gap-1.5 text-text-muted">
                     {previousById.size > 0 ? (
@@ -233,6 +258,8 @@ export default function ExplorePage() {
                 directLabels={wide}
                 height={wide ? 360 : 280}
                 highlight={hovered}
+                band={band}
+                shade={shade}
                 label={`${label} of ${plotted.map((h) => h.name).join(', ')}. ${windowText}. The table below has the same figures.`}
                 onSelectRange={
                   canDrag
@@ -247,6 +274,7 @@ export default function ExplorePage() {
                 {hasData ? 'Pick a host in the table to plot it.' : `No ${label.toLowerCase()} was recorded in this window.`}
               </p>
             )}
+            {judged && plotted.length > 0 && hasData && <Unusual metric={metric} usual={judged} plotted={plotted} from={data.from} to={data.to} onOpen={(from, to) => update({ from: String(from), to: String(to) }, false)} />}
           </Panel>
 
           <HostStats
@@ -260,6 +288,47 @@ export default function ExplorePage() {
           />
         </>
       )}
+    </div>
+  );
+}
+
+const SHOWN = 4;
+
+/** When the plotted hosts were outside their usual range. */
+function Unusual({ metric, usual, plotted, from, to, onOpen }: { metric: HistoryMetric; usual: UsualResult; plotted: PlottedHost[]; from: number; to: number; onOpen: (from: number, to: number) => void }) {
+  const known = usual.hosts.filter((h) => h.known);
+  const found = known
+    .flatMap((h) => h.periods.map((p) => ({ ...p, host: plotted.find((x) => x.hostId === h.hostId) })))
+    .filter((p) => p.host !== undefined && p.to > from)
+    .sort((a, b) => b.from - a.from);
+  return (
+    <div className="mx-2 mt-2 border-t border-surface-border pt-2.5 pb-1 text-xs text-text-muted">
+      {found.length > 0 && (
+        <ul className="mb-1.5 flex flex-col gap-1">
+          {found.slice(0, SHOWN).map((p) => {
+            const lead = Math.max(30 * 60_000, p.to - p.from);
+            return (
+              <li key={`${p.host!.hostId}-${p.from}`} className="flex flex-wrap items-center gap-x-1.5">
+                <LineKey slot={p.host!.slot} />
+                <button
+                  type="button"
+                  onClick={() => onOpen(p.from - lead, Math.max(p.to, Math.min(p.to + lead, to)))}
+                  className="rounded-xs text-left text-text-secondary decoration-text-faint underline-offset-4 hover:text-text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  {p.host!.name} was {p.direction} its usual range for {formatSpan(p.to - p.from)}, {p.direction === 'above' ? 'up' : 'down'} to {formatMetric(metric, p.value)}
+                </button>
+                <span className="tabular">{formatWindow(p.from, p.to)}</span>
+              </li>
+            );
+          })}
+          {found.length > SHOWN && <li>and {found.length - SHOWN} more times</li>}
+        </ul>
+      )}
+      <p>
+        {known.length === 0
+          ? 'Not enough history yet to know what is usual. It takes three days.'
+          : `${found.length === 0 ? 'Nothing unusual. ' : ''}${plotted.length === 1 ? 'Usual' : 'Plot a single host to see its usual range. Usual'} is what a host did around the same time of day in the ${usual.days} days before.`}
+      </p>
     </div>
   );
 }

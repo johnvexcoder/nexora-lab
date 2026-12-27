@@ -17,7 +17,6 @@ import type {
 } from '../types';
 import type { ProviderDiagnostics } from './types';
 import { countMetrics } from '../db/database';
-import { NotificationGenerator } from '../telemetry/notification-generator';
 import { uuid } from '../mock-data/servers';
 import { clamp, round } from '../telemetry/random';
 import { config } from '../config';
@@ -136,7 +135,6 @@ export class ProxmoxMetricsProvider {
   private readonly guests = new Map<string, Array<{ id: string; name: string; running: boolean; vmType: 'vm' | 'lxc'; nodeId: string; vmid: number }>>();
   private readonly tickListeners: TickListener[] = [];
   private readonly notifListeners: NotificationListener[] = [];
-  private readonly generator = new NotificationGenerator({ ambient: false });
   private readonly startedAt = Date.now();
 
   private interval: NodeJS.Timeout | null = null;
@@ -146,7 +144,6 @@ export class ProxmoxMetricsProvider {
   private readonly endpointErrors = new Map<string, string>();
   /** Endpoints the PVE server itself does not implement (HTTP 501) — never retried, never reported. */
   private readonly unsupportedEndpoints = new Set<string>();
-  private prevNodeStatus = new Map<string, string>();
   private lastStorageWarnAt = new Map<string, number>();
   private lastStorageCritAt = new Map<string, number>();
 
@@ -209,7 +206,6 @@ export class ProxmoxMetricsProvider {
       const nodes = await this.api<PveNode[]>('/nodes');
       const details = await Promise.all(nodes.map((n) => this.pollNode(n)));
       for (const detail of details) this.applyDetail(detail);
-      this.detectNodeAlerts(details);
       this.detectStorageAlerts(details);
       this.lastPollError = null;
       this.lastPollAt = Date.now();
@@ -301,40 +297,6 @@ export class ProxmoxMetricsProvider {
       this.guestRuntimes.set(guestSpec.id, guestRuntime);
     }
     this.guests.set(spec.id, guestEntries);
-  }
-
-  private detectNodeAlerts(details: PollDetail[]): void {
-    const MIN = 60_000;
-    for (const detail of details) {
-      const nodeName = detail.node.node;
-      const currStatus = detail.node.status;
-      const prevStatus = this.prevNodeStatus.get(nodeName);
-      this.prevNodeStatus.set(nodeName, currStatus);
-
-      if (!prevStatus || prevStatus === currStatus) continue;
-
-      if (currStatus !== 'online' && prevStatus === 'online') {
-        this.emitNotification({
-          id: `ntf-proxmox-node-${nodeName}-${Date.now()}`,
-          title: 'Proxmox Node Offline',
-          message: `Proxmox node "${nodeName}" has gone offline (was ${prevStatus}).`,
-          severity: 'critical',
-          timestamp: Date.now(),
-          read: false,
-          serverId: `pve-${nodeName}`,
-        });
-      } else if (currStatus === 'online' && prevStatus !== 'online') {
-        this.emitNotification({
-          id: `ntf-proxmox-node-${nodeName}-${Date.now()}`,
-          title: 'Proxmox Node Online',
-          message: `Proxmox node "${nodeName}" is back online.`,
-          severity: 'success',
-          timestamp: Date.now(),
-          read: false,
-          serverId: `pve-${nodeName}`,
-        });
-      }
-    }
   }
 
   private detectStorageAlerts(details: PollDetail[]): void {
@@ -640,9 +602,7 @@ export class ProxmoxMetricsProvider {
       sensors: r.sensors,
     }));
 
-    const notifications = this.generator.generate(snapshots, now);
     this.tickListeners.forEach((l) => l(snapshots));
-    if (notifications.length > 0) this.notifListeners.forEach((l) => l(notifications));
   }
 
   private markAllUnreachable(): void {

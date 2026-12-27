@@ -21,10 +21,11 @@ A self-hosted infrastructure operations dashboard for a homelab: live host metri
 - Metrics explorer: compare hosts over any window, against the period before, with averages or peaks.
 - 30 days of history built in, years with the optional VictoriaMetrics container, and a Prometheus `/metrics` export. See [Long-term metrics](PRODUCTION.md#long-term-metrics).
 - Logs from every host in one place: search the system journal and containers, filter by host, unit, container or level, follow them live, and jump from a line to the metrics at that moment. Off until you turn it on per host. See [Logs](PRODUCTION.md#logs).
+- Alerts you can shape: rules for values, missing hosts and containers, log lines, and anything unlike other days. Each rule shows what it would have done last week before you save it. Related alerts become one incident with a timeline, and messages go to ntfy, Gotify, Discord, Slack, Telegram, email or a webhook. See [Alerts](PRODUCTION.md#alerts).
 - Agent telemetry, plus optional direct Proxmox API integration.
 - Local administrator bootstrap, role-based permissions, sessions, TOTP and recovery tools.
 - SQLite persistence, online database backups, configuration snapshots, and offline recovery CLI.
-- Optional SMTP and notification integrations configured through the administrator UI.
+- Optional SMTP server and status-page integrations, configured through the administrator UI.
 
 Use a trusted management LAN or an HTTPS reverse proxy. Nexora Lab is a single-host application, not a high-availability control plane. Telemetry requires compatible host tools and permissions; the default Agent intentionally cannot access the Docker daemon or raw disks.
 

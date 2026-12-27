@@ -1,5 +1,5 @@
 import { formatRate } from '@/lib/fleetModel';
-import type { HistoryMetric, MetricSeries } from '@/types';
+import type { HistoryMetric, MetricSeries, MetricsQueryResult, UsualResult } from '@/types';
 
 /** Pure logic behind the metrics explorer. */
 
@@ -153,4 +153,32 @@ const HTML: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '
 /** Host names come from the network; chart tooltips are HTML strings. */
 export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => HTML[c]);
+}
+
+/* ── The usual range ────────────────────────────────────────────────── */
+
+export interface TimeGrid {
+  from: number;
+  to: number;
+  stepMs: number;
+}
+
+/**
+ * A grid to ask for the usual range on: the steps of the chart, but widened so
+ * that a window that moves every few seconds asks again every five minutes.
+ */
+export function usualGrid({ from, to, stepMs }: TimeGrid): TimeGrid {
+  const block = stepMs * Math.ceil(300_000 / stepMs);
+  return { from: Math.floor(from / block) * block, to: Math.ceil(to / block) * block, stepMs };
+}
+
+/** One host's usual range on the grid of a chart, or null when it answers another question. */
+export function alignBand(usual: (UsualResult & TimeGrid) | undefined, chart: Pick<MetricsQueryResult, 'metric' | 'from' | 'to' | 'stepMs'>, hostId: string): { low: Array<number | null>; high: Array<number | null> } | null {
+  const host = usual?.hosts.find((h) => h.hostId === hostId);
+  if (!usual || !host?.low || !host.high || usual.metric !== chart.metric || usual.stepMs !== chart.stepMs) return null;
+  const shift = Math.round((chart.from - usual.from) / chart.stepMs);
+  const count = Math.round((chart.to - chart.from) / chart.stepMs);
+  const on = (list: Array<number | null>) => Array.from({ length: count }, (_, i) => list[i + shift] ?? null);
+  const band = { low: on(host.low), high: on(host.high) };
+  return band.high.some((v) => v !== null) ? band : null;
 }

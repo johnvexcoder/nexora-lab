@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useNavigate } from 'react-router-dom';
 import { BellRing, CheckCircle2, AlertTriangle, XCircle, Info, X } from 'lucide-react';
 import { useNotificationStore } from '@/store/notifications';
+import { notificationPath } from '@/lib/alerts';
 import { cn } from '@/lib/utils';
 import { endpoints } from '@/api/endpoints';
 import type { Notification } from '@/types';
@@ -47,7 +48,7 @@ export function NotificationToasts() {
     dismiss(n.id);
     markRead([n.id]);
     endpoints.notifications.read([n.id]).catch(() => undefined);
-    navigate(`/alerts?highlight=${encodeURIComponent(n.id)}`);
+    navigate(notificationPath(n));
   }
 
   return (
@@ -77,7 +78,7 @@ export function NotificationToasts() {
                 </div>
                 <p className="mt-1 text-xs leading-relaxed text-text-secondary line-clamp-2">{n.message}</p>
                 <span className="mt-1.5 block text-[10px] font-semibold uppercase tracking-widest text-accent">
-                  Open alerts →
+                  {n.incidentId ? 'Open incident' : 'Open activity'} →
                 </span>
               </div>
               <button

@@ -8,7 +8,7 @@ export const TOOLBAR_BUTTON =
   'flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-surface-border px-2.5 text-xs font-medium text-text-muted transition-colors hover:bg-surface-hover hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent';
 
 /** Value for a `datetime-local` input, in the viewer's time zone. */
-function toLocalInput(ts: number | undefined): string {
+export function toLocalInput(ts: number | undefined): string {
   if (ts === undefined) return '';
   return new Date(ts - new Date(ts).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }

@@ -27,6 +27,8 @@ export type Permission =
   | 'services.manage'
   | 'notifications.view'
   | 'notifications.manage'
+  /** Take on incidents and silence alerts, without changing the rules. */
+  | 'alerts.respond'
   | 'logs.view'
   | 'users.view'
   | 'users.manage'
@@ -73,6 +75,7 @@ const ROLE_PERMISSIONS: Record<Role, readonly string[]> = {
     'services.view',
     'services.manage',
     'notifications.view',
+    'alerts.respond',
     'logs.view',
   ],
   ADMIN: ['*'],
@@ -124,6 +127,7 @@ export const ALL_PERMISSIONS: Permission[] = [
   'services.manage',
   'notifications.view',
   'notifications.manage',
+  'alerts.respond',
   'logs.view',
   'users.view',
   'users.manage',

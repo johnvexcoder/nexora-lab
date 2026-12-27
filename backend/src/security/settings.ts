@@ -11,7 +11,7 @@ export interface FeatureDef {
   id: string;
   label: string;
   description: string;
-  group: 'infrastructure' | 'integrations' | 'notifications' | 'platform';
+  group: 'infrastructure' | 'integrations' | 'platform';
   /** backend-supported today (mock or real) — false = "unsupported", togglable */
   supported: boolean;
   /** when false, UI + API are disabled (feature flag enforced server-side) */
@@ -29,8 +29,6 @@ export const FEATURES: FeatureDef[] = [
   { id: 'ups_monitoring', label: 'UPS Monitoring', description: 'Battery/power telemetry (unsupported yet)', group: 'infrastructure', supported: false, defaultEnabled: false },
   { id: 'prometheus_integration', label: 'Prometheus Integration', description: 'Read metrics from an existing Prometheus (unsupported yet). Exporting to one works separately: set METRICS_EXPORT_TOKEN', group: 'integrations', supported: false, defaultEnabled: false },
   { id: 'uptime_kuma_integration', label: 'Uptime Kuma Integration', description: 'Status page ingestion — connectivity test supported, ingestion pending', group: 'integrations', supported: true, defaultEnabled: true },
-  { id: 'telegram_notifications', label: 'Telegram Notifications', description: 'Telegram bot integration — connectivity test supported, alert delivery pending', group: 'notifications', supported: true, defaultEnabled: true },
-  { id: 'email_notifications', label: 'Email Notifications', description: 'SMTP integration — connectivity test supported, alert delivery pending', group: 'notifications', supported: true, defaultEnabled: false },
   { id: 'ai_assistant', label: 'AI Assistant', description: 'Conversational assistant (unsupported yet)', group: 'platform', supported: false, defaultEnabled: false },
   { id: 'experimental_features', label: 'Experimental Features', description: 'Unstable features behind this flag', group: 'platform', supported: false, defaultEnabled: false },
   { id: 'wall_display_mode', label: 'Wall Display Mode', description: 'Kiosk-friendly read-only wall display (UI not implemented yet)', group: 'platform', supported: false, defaultEnabled: false },
@@ -168,7 +166,6 @@ export function seedDefaultSettings(): void {
     setSetting('security.smtpUser', process.env.SMTP_USER ?? '');
     setSetting('security.smtpPassword', process.env.SMTP_PASSWORD ?? '');
     setSetting('security.smtpFrom', process.env.SMTP_FROM ?? '');
-    setSetting('feature.email_notifications', 'true');
   }
 }
 

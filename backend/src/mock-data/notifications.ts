@@ -35,23 +35,6 @@ export const SEED_NOTIFICATIONS: Notification[] = [
     serverId: 'docker01',
   },
   {
-    id: 'ntf-seed-03',
-    title: 'High CPU',
-    message: 'docker02: sustained CPU above 80% for 5 minutes during Jellyfin hardware transcode.',
-    severity: 'warning',
-    timestamp: Date.now() - 24 * MIN,
-    read: false,
-    serverId: 'docker02',
-  },
-  {
-    id: 'ntf-seed-04',
-    title: 'Telegram delivered',
-    message: 'Alert digest delivered to @homelab channel (2 notifications).',
-    severity: 'success',
-    timestamp: Date.now() - 31 * MIN,
-    read: true,
-  },
-  {
     id: 'ntf-seed-05',
     title: 'Disk scrub completed',
     message: 'nas01: ZFS pool tank scrub completed. 0 errors found (24.5 TB verified).',
@@ -146,23 +129,8 @@ export const NOTIFICATION_TEMPLATES: Template[] = [
     severity: 'info',
   },
   {
-    title: 'High CPU',
-    message: '{server}: CPU above {threshold}% for {mins} minutes on {workload}.',
-    severity: 'warning',
-  },
-  {
-    title: 'Memory pressure',
-    message: '{server}: RAM at {pct}% — top consumer {workload}.',
-    severity: 'warning',
-  },
-  {
     title: 'ZFS Scrub finished',
     message: '{server}: ZFS pool scrub completed. 0 checksum errors.',
-    severity: 'success',
-  },
-  {
-    title: 'Telegram delivered',
-    message: 'Digest with {n} notifications delivered to @homelab channel.',
     severity: 'success',
   },
   {
@@ -171,19 +139,9 @@ export const NOTIFICATION_TEMPLATES: Template[] = [
     severity: 'success',
   },
   {
-    title: 'Temperature warning',
-    message: '{server}: sensor at {temp}°C exceeded warning threshold.',
-    severity: 'warning',
-  },
-  {
     title: 'Replication caught up',
     message: 'backup01: PBS deduplication store synchronized with cluster nodes.',
     severity: 'success',
-  },
-  {
-    title: 'Container health warning',
-    message: '{server}: {image} high latency response detected.',
-    severity: 'warning',
   },
   {
     title: 'SSH connection blocked',
@@ -197,18 +155,18 @@ export const NOTIFICATION_TEMPLATES: Template[] = [
   },
 ];
 
-export const TEMPLATE_SERVERS: Record<string, { name: string; image: string; workload: string; policy: string }> = {
-  pve0: { name: 'pve0', image: 'pve-ha-manager', workload: 'cluster quorum sync', policy: 'HA policy' },
-  pve1: { name: 'pve1', image: 'pve-firewall', workload: 'network bridging', policy: 'HA policy' },
-  pve2: { name: 'pve2', image: 'zfs-zed', workload: 'ZFS RAIDZ2 pool scrub', policy: 'storage policy' },
-  docker01: { name: 'docker01', image: 'prometheus', workload: 'metrics scrape job', policy: 'health-check policy' },
-  docker02: { name: 'docker02', image: 'plex', workload: 'hardware transcoding', policy: 'restart policy' },
-  docker03: { name: 'docker03', image: 'postgres', workload: 'database vacuuming', policy: 'docker-compose policy' },
-  firewall01: { name: 'firewall01', image: 'suricata', workload: 'IPS packet inspection', policy: 'system watchdog' },
-  nas01: { name: 'nas01', image: 'smbd', workload: 'ZFS dataset compression', policy: 'cron policy' },
-  backup01: { name: 'backup01', image: 'proxmox-backup-proxy', workload: 'dedup chunk verification', policy: 'backup scheduler' },
-  gateway: { name: 'Gateway', image: 'unbound', workload: 'DNS query resolution', policy: 'system watchdog' },
-  switch01: { name: 'Switch01', image: 'unifi-core', workload: 'Layer-3 packet forwarding', policy: 'auto-recovery' },
+export const TEMPLATE_SERVERS: Record<string, { name: string; image: string; policy: string }> = {
+  pve0: { name: 'pve0', image: 'pve-ha-manager', policy: 'HA policy' },
+  pve1: { name: 'pve1', image: 'pve-firewall', policy: 'HA policy' },
+  pve2: { name: 'pve2', image: 'zfs-zed', policy: 'storage policy' },
+  docker01: { name: 'docker01', image: 'prometheus', policy: 'health-check policy' },
+  docker02: { name: 'docker02', image: 'plex', policy: 'restart policy' },
+  docker03: { name: 'docker03', image: 'postgres', policy: 'docker-compose policy' },
+  firewall01: { name: 'firewall01', image: 'suricata', policy: 'system watchdog' },
+  nas01: { name: 'nas01', image: 'smbd', policy: 'cron policy' },
+  backup01: { name: 'backup01', image: 'proxmox-backup-proxy', policy: 'backup scheduler' },
+  gateway: { name: 'Gateway', image: 'unbound', policy: 'system watchdog' },
+  switch01: { name: 'Switch01', image: 'unifi-core', policy: 'auto-recovery' },
 };
 
 export const CONTAINER_NAMES = [

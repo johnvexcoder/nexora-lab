@@ -41,6 +41,7 @@ import { getWsState, retryWsNow } from '@/api/ws';
 import { useClock } from '@/hooks/useClock';
 import { useNotifications } from '@/hooks/useNotifications';
 import { useTelemetry } from '@/hooks/useTelemetry';
+import { notificationPath } from '@/lib/alerts';
 import { SEVERITY_META } from '@/lib/constants';
 import { routeShowsTimeRange, sectionFor } from '@/lib/navigation';
 import { cn, formatClock } from '@/lib/utils';
@@ -211,7 +212,7 @@ function NotificationsPopover() {
     setOpen(false);
     markRead([n.id]);
     endpoints.notifications.read([n.id]).catch(() => undefined);
-    navigate(`/alerts?highlight=${encodeURIComponent(n.id)}`);
+    navigate(notificationPath(n));
   }
 
   return (
@@ -263,11 +264,11 @@ function NotificationsPopover() {
           ))}
         </div>
         <Link
-          to="/alerts"
+          to="/alerts?tab=activity"
           onClick={() => setOpen(false)}
           className="flex h-9 items-center justify-center border-t border-surface-border text-xs font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary"
         >
-          View all alerts
+          View all
         </Link>
       </PopoverContent>
     </Popover>

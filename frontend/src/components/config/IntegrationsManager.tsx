@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Cable, FlaskConical, Pencil, Plus, Trash2 } from 'lucide-react';
 import { endpoints } from '@/api/endpoints';
@@ -7,13 +8,12 @@ import { Input, Field, Select, TextArea, Toggle } from '@/components/ui/forms';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Modal, ConfirmModal } from '@/components/ui/Modal';
+import { CHANNEL_LABEL } from '@/lib/alerts';
 import { relativeTime } from '@/lib/utils';
 import type { IntegrationPublic } from '@/types/auth';
 
 const KIND_LABEL: Record<string, string> = {
   uptime_kuma: 'Uptime Kuma',
-  telegram: 'Telegram',
-  email: 'Email (SMTP)',
   prometheus: 'Prometheus',
   ai_assistant: 'AI Assistant',
 };
@@ -44,7 +44,8 @@ export function IntegrationsManager() {
     queryFn: endpoints.admin.integrations.list,
   });
 
-  const integrations = data?.integrations ?? [];
+  // Channels for messages are managed together with alerts
+  const integrations = (data?.integrations ?? []).filter((i) => !(i.kind in CHANNEL_LABEL));
   const kinds = data?.kinds ?? {};
   const featureMap = data?.featureMap ?? {};
 
@@ -52,8 +53,6 @@ export function IntegrationsManager() {
     return (
       {
         uptime_kuma: 'uptime_kuma_integration',
-        telegram: 'telegram_notifications',
-        email: 'email_notifications',
         prometheus: 'prometheus_integration',
         ai_assistant: 'ai_assistant',
       }[kind] ?? ''
@@ -166,7 +165,7 @@ export function IntegrationsManager() {
     <div className="flex flex-col gap-4">
       <Section
         title="Integrations"
-        subtitle="Status pages, messaging and external systems"
+        subtitle="Status pages and other systems"
         icon={<Cable className="h-4 w-4" />}
         action={
           <div className="flex items-center gap-2">
@@ -237,6 +236,12 @@ export function IntegrationsManager() {
         })}
       </Section>
 
+      <Row label="Messages" description="ntfy, Gotify, Discord, Slack, Telegram, email and webhooks are set up together with the alerts they carry.">
+        <Link to="/alerts?tab=channels" className="text-[13px] font-medium text-text-primary underline decoration-text-faint underline-offset-4 hover:decoration-text-primary">
+          Notification channels
+        </Link>
+      </Row>
+
       <Row
         label="Secret storage"
         description="Integration secrets are encrypted at rest with a server key and are never returned by the API."
@@ -249,7 +254,7 @@ export function IntegrationsManager() {
         open={modal !== null}
         onClose={() => setModal(null)}
         title={modal?.mode === 'edit' ? `Edit ${modal.integration.name}` : 'New integration'}
-        subtitle="Connect a status page, messaging or external system"
+        subtitle="Connect a status page or another system"
         icon={<Cable className="h-4 w-4" />}
         size="lg"
         busy={save.busy}
@@ -273,7 +278,7 @@ export function IntegrationsManager() {
             <Input
               value={form.name}
               onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-              placeholder="Production alerts"
+              placeholder="Status page"
               autoFocus
             />
           </Field>
@@ -283,7 +288,7 @@ export function IntegrationsManager() {
               onChange={(e) => setForm((f) => ({ ...f, kind: e.target.value, secrets: {} }))}
               disabled={modal?.mode === 'edit'}
             >
-              {Object.keys(kinds).map((kind) => (
+              {Object.keys(kinds).filter((kind) => !(kind in CHANNEL_LABEL)).map((kind) => (
                 <option key={kind} value={kind}>{KIND_LABEL[kind] ?? kind}</option>
               ))}
             </Select>
@@ -301,77 +306,14 @@ export function IntegrationsManager() {
           ))}
         </div>
 
-        {modalKind === 'email' ? (
-          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="SMTP Host">
-              <Input
-                value={String((JSON.parse(form.config || '{}') as Record<string, unknown>).smtpHost ?? '')}
-                onChange={(e) => setForm((f) => {
-                  const cfg = JSON.parse(f.config || '{}') as Record<string, unknown>;
-                  cfg.smtpHost = e.target.value;
-                  return { ...f, config: JSON.stringify(cfg) };
-                })}
-                placeholder="smtp.gmail.com"
-              />
-            </Field>
-            <Field label="SMTP Port">
-              <Input
-                type="number"
-                value={String((JSON.parse(form.config || '{}') as Record<string, unknown>).smtpPort ?? '')}
-                onChange={(e) => setForm((f) => {
-                  const cfg = JSON.parse(f.config || '{}') as Record<string, unknown>;
-                  cfg.smtpPort = Number(e.target.value);
-                  return { ...f, config: JSON.stringify(cfg) };
-                })}
-                placeholder="587"
-              />
-            </Field>
-            <Field label="From Address">
-              <Input
-                type="email"
-                value={String((JSON.parse(form.config || '{}') as Record<string, unknown>).smtpFrom ?? '')}
-                onChange={(e) => setForm((f) => {
-                  const cfg = JSON.parse(f.config || '{}') as Record<string, unknown>;
-                  cfg.smtpFrom = e.target.value;
-                  return { ...f, config: JSON.stringify(cfg) };
-                })}
-                placeholder="alerts@example.com"
-              />
-            </Field>
-            <Field label="Username (optional)">
-              <Input
-                value={String((JSON.parse(form.config || '{}') as Record<string, unknown>).smtpUser ?? '')}
-                onChange={(e) => setForm((f) => {
-                  const cfg = JSON.parse(f.config || '{}') as Record<string, unknown>;
-                  cfg.smtpUser = e.target.value;
-                  return { ...f, config: JSON.stringify(cfg) };
-                })}
-                placeholder="SMTP username"
-                autoComplete="off"
-              />
-            </Field>
-            <div className="sm:col-span-2">
-              <Toggle
-                label="Use TLS (port 465)"
-                checked={(JSON.parse(form.config || '{}') as Record<string, unknown>).smtpSecure === true}
-                onChange={(next) => setForm((f) => {
-                  const cfg = JSON.parse(f.config || '{}') as Record<string, unknown>;
-                  cfg.smtpSecure = next;
-                  return { ...f, config: JSON.stringify(cfg) };
-                })}
-              />
-            </div>
-          </div>
-        ) : (
-          <Field label="Config (JSON)" className="mt-3" hint='e.g. {"url": "https://status.example.com", "chatId": "123"}'>
-            <TextArea
-              rows={4}
-              value={form.config}
-              onChange={(e) => setForm((f) => ({ ...f, config: e.target.value }))}
-              className="font-mono text-xs"
-            />
-          </Field>
-        )}
+        <Field label="Config (JSON)" className="mt-3" hint='For example {"url": "https://status.example.com"}'>
+          <TextArea
+            rows={4}
+            value={form.config}
+            onChange={(e) => setForm((f) => ({ ...f, config: e.target.value }))}
+            className="font-mono text-xs"
+          />
+        </Field>
 
         {!featureMap[featureFor(modalKind)] && (
           <div className="mt-3 rounded-xl border border-warn/25 bg-warn/10 px-4 py-2.5 text-xs text-warn">

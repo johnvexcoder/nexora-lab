@@ -1,196 +1,84 @@
-import { useEffect, useRef, useState } from 'react';
-import { motion } from 'motion/react';
-import { Activity, BellRing, CheckCheck, Filter, RefreshCw, ShieldAlert } from 'lucide-react';
-import { useSearchParams } from 'react-router-dom';
-import { useNotifications } from '@/hooks/useNotifications';
-import { useNotificationStore } from '@/store/notifications';
-import { endpoints } from '@/api/endpoints';
-import { SEVERITY_META } from '@/lib/constants';
-import { relativeTime, cn } from '@/lib/utils';
-import { Badge } from '@/components/ui/Badge';
-import { Skeleton } from '@/components/ui/Status';
-import type { Severity } from '@/types';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ActivityTab } from '@/components/alerts/ActivityTab';
+import { ChannelsTab } from '@/components/alerts/ChannelsTab';
+import { IncidentsTab } from '@/components/alerts/IncidentsTab';
+import { RulesTab } from '@/components/alerts/RulesTab';
+import { SilencesTab } from '@/components/alerts/SilencesTab';
+import { PageHeader } from '@/components/mission/Panel';
+import { useIncidents } from '@/hooks/useAlerts';
+import { ALERT_SEVERITIES } from '@/lib/alerts';
+import { cn } from '@/lib/utils';
+import { useAuthStore } from '@/store/auth';
 
-type FilterId = Severity | 'all';
-
-const FILTERS: Array<{ id: FilterId; label: string }> = [
-  { id: 'all', label: 'All' },
-  { id: 'critical', label: 'Critical' },
-  { id: 'warning', label: 'Warning' },
-  { id: 'success', label: 'Success' },
-  { id: 'info', label: 'Info' },
-];
+const TABS = [
+  { id: 'incidents', label: 'Incidents' },
+  { id: 'rules', label: 'Rules', permission: 'notifications.view' },
+  { id: 'silences', label: 'Silences', permission: 'notifications.view' },
+  { id: 'channels', label: 'Channels', permission: 'integrations.view' },
+  { id: 'activity', label: 'Activity' },
+] as const;
 
 export default function AlertsPage() {
-  const { items, unread, refetch, isLoading, isFetching, error } = useNotifications(100);
-  const markAllRead = useNotificationStore((s) => s.markAllRead);
-  const markRead = useNotificationStore((s) => s.markRead);
-  const [filter, setFilter] = useState<FilterId>('all');
-  const [showUnreadOnly, setShowUnreadOnly] = useState(false);
   const [params, setParams] = useSearchParams();
-  const highlightId = params.get('highlight');
-  const [flashId, setFlashId] = useState<string | null>(null);
-  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const rowRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const has = useAuthStore((s) => s.has);
+  // Re-render once we know who is asking
+  useAuthStore((s) => s.permissions);
+  const highlight = params.get('highlight');
+  const tabs = TABS.filter((t) => !('permission' in t) || has(t.permission));
+  // Links from before there were tabs lead to the feed
+  const wanted = params.get('tab') ?? (highlight ? 'activity' : 'incidents');
+  const tab = tabs.find((t) => t.id === wanted)?.id ?? 'incidents';
 
-  const visible = items.filter(
-    (n) =>
-      (filter === 'all' || n.severity === filter) &&
-      (!showUnreadOnly || !n.read),
-  );
-  const active = items.filter((n) => !n.read && (n.severity === 'critical' || n.severity === 'warning')).length;
-  const critical = items.filter((n) => n.severity === 'critical').length;
-
-  useEffect(() => {
-    if (!highlightId) return;
-    // Ensure the targeted alert is visible regardless of active filters.
-    setFilter('all');
-    setShowUnreadOnly(false);
-    const n = items.find((x) => x.id === highlightId);
-    if (n && !n.read) {
-      markRead([n.id]);
-      endpoints.notifications.read([n.id]).catch(() => undefined);
-    }
-    setFlashId(highlightId);
-    if (flashTimer.current) clearTimeout(flashTimer.current);
-    flashTimer.current = setTimeout(() => {
-      setFlashId(null);
-      setParams({}, { replace: true });
-    }, 4500);
-    return () => {
-      if (flashTimer.current) clearTimeout(flashTimer.current);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [highlightId]);
-
-  useEffect(() => {
-    if (!flashId) return;
-    rowRefs.current[flashId]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [flashId, visible]);
-
-  function handleMarkAll() {
-    markAllRead();
-    endpoints.notifications.readAll().then(() => refetch()).catch(() => undefined);
-  }
-
-  function handleMarkRead(n: (typeof items)[number]) {
-    if (n.read) return;
-    markRead([n.id]);
-    endpoints.notifications.read([n.id]).catch(() => undefined);
+  function update(changes: Record<string, string | null>) {
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const [key, value] of Object.entries(changes)) {
+          if (value === null) next.delete(key);
+          else next.set(key, value);
+        }
+        return next;
+      },
+      { replace: true },
+    );
   }
 
   return (
-    <main className="mx-auto flex w-full max-w-[1400px] flex-col gap-4 pb-8" aria-labelledby="alerts-title">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2"><ShieldAlert className="h-5 w-5 text-accent" aria-hidden="true" /><h1 id="alerts-title" className="fluid-h1 font-display font-bold tracking-tight text-text-primary">Alerts & activity</h1></div>
-          <p className="mt-1 text-sm text-text-muted">
-            {unread > 0 ? (
-              <>
-                <span className="text-warn">{unread} unread</span> · {items.length} total
-              </>
-            ) : (
-              'All caught up'
+    <div className="mx-auto flex w-full max-w-[1100px] flex-col gap-4">
+      <PageHeader title="Alerts">
+        <Summary />
+      </PageHeader>
+      <nav aria-label="Alerts" className="no-scrollbar -mx-4 flex gap-1 overflow-x-auto border-b border-surface-border px-4 sm:mx-0 sm:px-0">
+        {tabs.map((t) => (
+          <Link
+            key={t.id}
+            to={t.id === 'incidents' ? '/alerts' : `/alerts?tab=${t.id}`}
+            aria-current={tab === t.id ? 'page' : undefined}
+            className={cn(
+              '-mb-px flex h-9 shrink-0 items-center border-b-2 px-2.5 text-[13px] font-medium transition-colors focus-visible:rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent',
+              tab === t.id ? 'border-accent text-text-primary' : 'border-transparent text-text-muted hover:text-text-primary',
             )}
-          </p>
-        </div>
-        <div className="flex gap-2"><button type="button" onClick={() => void refetch()} disabled={isFetching} className="flex min-h-11 items-center gap-2 rounded-xl border border-surface-border px-3 text-sm font-semibold text-text-secondary hover:text-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"><RefreshCw className={cn('h-4 w-4', isFetching && 'animate-spin')} /> Refresh</button><button type="button" onClick={handleMarkAll} disabled={unread === 0} className="flex min-h-11 items-center gap-2 rounded-xl border border-surface-border px-4 text-sm font-semibold text-text-secondary transition-colors hover:border-accent/40 hover:text-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-40"><CheckCheck className="h-4 w-4" /> Mark all read</button></div>
-      </div>
-
-      <section className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Alert summary">
-        <Summary label="Active" value={active} tone={active ? 'text-warn' : 'text-success'} />
-        <Summary label="Critical" value={critical} tone={critical ? 'text-crit' : 'text-text-primary'} />
-        <Summary label="Unread" value={unread} tone={unread ? 'text-accent' : 'text-text-primary'} />
-        <Summary label="Activity loaded" value={items.length} tone="text-text-primary" />
-      </section>
-
-      <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-        <div className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-surface-border bg-surface p-1">
-          {FILTERS.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              aria-pressed={filter === f.id}
-              onClick={() => setFilter(f.id)}
-              className={cn(
-                'flex min-h-11 items-center rounded-lg px-3 py-2 text-xs font-semibold transition-colors cursor-pointer',
-                filter === f.id ? 'bg-accent/15 text-accent' : 'text-text-muted hover:text-text-primary',
-              )}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
-        <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-text-muted">
-          <Filter className="h-3.5 w-3.5" />
-          <input
-            type="checkbox"
-            checked={showUnreadOnly}
-            onChange={(e) => setShowUnreadOnly(e.target.checked)}
-            className="accent-accent"
-          />
-          Unread only
-        </label>
-      </div>
-
-      {error ? (
-        <div className="flex flex-col items-center gap-3 rounded-2xl border border-crit/30 bg-crit/5 py-16 text-center"><ShieldAlert className="h-10 w-10 text-crit" /><strong className="text-text-primary">Alert feed unavailable</strong><span className="text-sm text-text-muted">Check the Core connection, then refresh.</span></div>
-      ) : isLoading && items.length === 0 ? (
-        <div className="space-y-2" aria-busy="true">{Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-24" />)}</div>
-      ) : visible.length === 0 ? (
-        <div className="card flex flex-col items-center gap-3 py-16 text-text-muted">
-          <BellRing className="h-10 w-10 opacity-30" />
-          <span className="text-sm">No alerts match this filter</span>
-        </div>
-      ) : (
-        <div className="flex flex-col gap-2">
-          {visible.map((n, i) => (
-            <motion.button
-              type="button"
-              key={n.id}
-              ref={(el) => {
-                rowRefs.current[n.id] = el;
-              }}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3, delay: Math.min(i * 0.02, 0.4) }}
-              onClick={() => handleMarkRead(n)}
-              className={cn(
-                'card flex w-full cursor-pointer items-start gap-4 p-4 text-left transition-all focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent',
-                !n.read && 'border-accent/25',
-                n.read ? 'opacity-70' : 'opacity-100',
-                flashId === n.id &&
-                  'border-accent ring-2 ring-accent/40 shadow-[0_0_0_1px_rgba(52,211,153,0.4),0_0_24px_rgba(52,211,153,0.25)]',
-              )}
-            >
-              <span
-                className={cn(
-                  'mt-1.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg',
-                  SEVERITY_META[n.severity].soft,
-                )}
-              >
-                <span className={cn('h-2.5 w-2.5 rounded-full', SEVERITY_META[n.severity].dot)} />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-semibold text-text-primary">{n.title}</span>
-                  <Badge tone={n.severity === 'critical' ? 'crit' : n.severity === 'warning' ? 'warn' : n.severity === 'success' ? 'success' : 'info'}>
-                    {n.severity}
-                  </Badge>
-                  {n.serverId && <Badge tone="neutral">{n.serverId}</Badge>}
-                  {!n.read && <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />}
-                </div>
-                <p className="mt-1 text-sm leading-relaxed text-text-secondary">{n.message}</p>
-                <div className="mt-1.5 text-[11px] text-text-muted">{relativeTime(n.timestamp)}</div>
-              </div>
-            </motion.button>
-          ))}
-        </div>
-      )}
-    </main>
+          >
+            {t.label}
+          </Link>
+        ))}
+      </nav>
+      {tab === 'incidents' && <IncidentsTab severity={ALERT_SEVERITIES.find((s) => s === params.get('severity')) ?? null} host={params.get('host')} onFilter={update} />}
+      {tab === 'rules' && <RulesTab />}
+      {tab === 'silences' && <SilencesTab />}
+      {tab === 'channels' && <ChannelsTab />}
+      {tab === 'activity' && <ActivityTab highlight={highlight} onShown={() => update({ highlight: null, tab: 'activity' })} />}
+    </div>
   );
 }
 
-function Summary({ label, value, tone }: { label: string; value: number; tone: string }) {
-  return <div className="rounded-xl border border-surface-border bg-surface/90 p-4"><div className="flex items-center gap-2 text-xs text-text-muted"><Activity className="h-3.5 w-3.5" />{label}</div><div className={cn('mt-2 text-2xl font-bold tabular-nums', tone)}>{value}</div></div>;
+function Summary() {
+  const { data } = useIncidents({ status: 'active' });
+  if (!data) return <>What went wrong, and who hears about it</>;
+  const parts = [
+    data.open > 0 && `${data.open} open`,
+    data.acknowledged > 0 && `${data.acknowledged} acknowledged`,
+    data.muted > 0 && `${data.muted} alert${data.muted === 1 ? '' : 's'} silenced`,
+  ].filter(Boolean);
+  return <>{parts.length > 0 ? parts.join(' · ') : 'Nothing is wrong right now'}</>;
 }

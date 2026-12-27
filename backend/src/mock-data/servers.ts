@@ -58,6 +58,9 @@ export const DOCKER03_CONTAINERS: MockContainerDef[] = [
 ];
 
 /** Map of serverId -> container list for Docker hosts */
+/** Hosts whose disk is not about half full: the share used, and what comes on top per day. */
+export const DEMO_DISK: Record<string, { used: number; perDay: number }> = { backup01: { used: 0.862, perDay: 0.006 } };
+
 export const MOCK_SERVER_CONTAINERS: Record<string, MockContainerDef[]> = {
   docker01: DOCKER01_CONTAINERS,
   docker02: DOCKER02_CONTAINERS,

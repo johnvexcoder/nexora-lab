@@ -22,7 +22,7 @@ npm run build
 npm audit --omit=dev --audit-level=high
 ```
 
-`backend/src` contains Express routes, authentication, SQLite, providers, telemetry, and the recovery CLI. `frontend/src` contains React UI, query/state stores, and branding. API requests use `/api`; WebSockets use `/ws`. The production nginx container routes both to the backend. No external font request is required.
+`backend/src` contains Express routes, authentication, SQLite, providers, telemetry, alert rules and channels, and the recovery CLI. `frontend/src` contains React UI, query/state stores, and branding. API requests use `/api`; WebSockets use `/ws`. The production nginx container routes both to the backend. No external font request is required.
 
 Configuration is read once at process startup. Restart after editing environment variables. Never point a development or test process at production data. Tests create temporary databases and local HTTP servers; allow local socket binding in restricted environments.
 

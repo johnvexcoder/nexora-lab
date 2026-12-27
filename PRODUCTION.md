@@ -182,6 +182,39 @@ Use `COMPOSE_PROFILES=metrics,logs` to run it next to VictoriaMetrics. Then `doc
 - VictoriaLogs data is not in Nexora's backups. Back up its volume (`homelab-os_victorialogs-data`) with the container stopped if you need it.
 - The container has no login and publishes no port. Don't publish 9428. To use a server of your own, leave `COMPOSE_PROFILES` unset, point `VICTORIALOGS_URL` at it, and set `VICTORIALOGS_USERNAME` and `VICTORIALOGS_PASSWORD` if it asks for a login.
 
+## Alerts
+
+Nexora checks its rules every 15 to 60 seconds. A new or upgraded installation starts with rules for hosts that are offline, stopped containers, full storage, high memory, high CPU and high temperature. Change, switch off or delete any of them under **Alerts → Rules**.
+
+A rule can watch for four things:
+
+| Kind | Example |
+| --- | --- |
+| A value is too high or low | Storage above 85% for 5 minutes |
+| Something is gone | No contact with a host for 2 minutes, a container that stopped |
+| Log lines | At least 5 lines matching `level:error "connection refused"` in 5 minutes, or no line from a backup job in a day |
+| Unlike other days | CPU above what this host does around that time of day |
+
+Before you save a rule, the form shows what it would say now and, where there is history to look at, how often it would have spoken up in the last 7 days (24 hours for log lines).
+
+**Incidents.** Alerts within 10 minutes of each other that share a host or a rule become one incident, so a power cut is one message and not twenty. An incident closes by itself when its last alert ends, and opens again if the same alert is back within 10 minutes. The first message goes out after 30 seconds, so that related alerts fit into it; trouble that is over or acknowledged by then sends none. Acknowledge it to stop reminders. Resolved incidents are kept for 90 days.
+
+**Silences and maintenance.** Both keep matching alerts from opening incidents and sending messages. The alerts are still recorded. Maintenance can be planned once or every week.
+
+**Usual range.** Nexora learns it from the host's own last 14 days and needs at least 3. The Metrics page draws it when a single host is plotted. The rule *Unusual CPU load* uses it and is off at first.
+
+**Who can do what.** Viewers can look, operators can also acknowledge, close, write notes and silence, and administrators can also change rules and channels. Only administrators see which channel got a message. Guests see nothing, unless you allow notifications under Settings → Access → Guest access; then they see incidents without names, notes or instructions.
+
+### Notification channels
+
+Add them under **Alerts → Channels**: ntfy, Gotify, Discord, Slack, Telegram, email or a webhook. Each channel has its own lowest severity, hosts and reminders, and can also carry news about Nexora itself, such as failed backups. **Test** sends a message right away. Email uses the mail server from Settings.
+
+- **After an upgrade,** Telegram, the mail server and any notification integrations you had are listed as channels. Look over what each of them receives.
+- **Links in messages:** enter the address of your dashboard on the same page. Without it, messages have no link.
+- **When a service is down,** messages wait in the database and are tried again for up to 24 hours. The channel shows the last error.
+- **Webhooks** get JSON with `event` (`firing`, `update`, `reminder`, `resolved`, `system` or `test`), `severity`, `title`, `text`, `sentAt` and, for incidents, `url` and `incident`. With a signing key set, the header `X-Nexora-Signature: sha256=…` holds the HMAC-SHA256 of the body.
+- **Nexora can't report its own outage.** Have something outside of it, such as Uptime Kuma on another machine, watch `/api/health`.
+
 ## Backups
 
 Use the online backup API/UI or CLI to create a consistent SQLite snapshot:
@@ -253,6 +286,7 @@ docker compose up -d --wait
 - **Agent shows "API key" instead of "mTLS":** the host can't reach the listener. Check `AGENT_TLS_BIND_ADDRESS`, the firewall for TCP/4443, and `nexora-agent diagnose` on the host. A `403 mtls_required` in the agent log means Require mTLS is on and the certificate path is failing.
 - **Enrollment errors:** `enrollment_clock_skew` means the host clock is more than 5 minutes off (enable NTP). `enrollment_token_expired` covers expired, revoked and used-up tokens: create a new one. `host_already_enrolled` means an agent with that host id exists: delete it first, or re-enroll with `nexora-agent enroll --force` after deleting.
 - **A host sends no logs:** open the host list on the Logs page. "May not read the journal" and "may not use the container socket" go away after running the installer again with `--logs` or `--docker`. A host that isn't listed has `LOG_SHIPPING=off` or an agent older than v3.
+- **No message arrives:** press Test on the channel; the answer says what went wrong. If the test arrives, check the channel's lowest severity and hosts, whether a silence covers the host, and the incident's timeline, which lists every message.
 - **Readiness or disk failure:** `docker compose logs --tail=100 backend frontend`; do not paste logs containing secrets publicly. Check disk space, volume ownership and `/api/diagnostics` after authenticating.
 - **Forgotten administrator:** stop the backend and run `docker compose run --rm --no-deps backend node dist/cli/dashboardctl.js reset-admin`. Save its one-time output securely; restart. Other CLI commands include `status`, `verify-db`, `recovery`, `repair-db`, and `emergency-unlock`.
 - **Encryption keys:** never change an existing environment key directly. Environment-key rotation is intentionally refused rather than silently damaging stored secrets; retain it during this rename. Offline file-key rotation (`rotate-secrets`) creates a pre-rotation database backup and keeps `secrets.key.previous`/`secrets.key.next` for interrupted-operation recovery. Stop the backend first, preserve the old DB/key, and after interruption restore that pair rather than guessing which key belongs to which database.

@@ -4,8 +4,9 @@ import { useShallow } from 'zustand/react/shallow';
 import { useNetwork, useDockerHosts, useClusters } from '@/hooks/useQueries';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useTelemetryStore, selectServers } from '@/store/telemetry';
-import { useNotificationStore } from '@/store/notifications';
+import { useOpenIncidents } from '@/hooks/useAlerts';
 import { fleetTotals, needsAttention, severityScore, toHostRows } from '@/lib/fleetModel';
+import { ActiveIncidents } from '@/components/alerts/ActiveIncidents';
 import { PageHeader, Panel } from '@/components/mission/Panel';
 import { OverviewKpis } from '@/components/overview/OverviewKpis';
 import { AttentionPanel } from '@/components/overview/AttentionPanel';
@@ -25,7 +26,7 @@ export default function DashboardPage() {
   const servers = useTelemetryStore(useShallow(selectServers));
   const { profiles } = useDockerHosts();
   const { clusters } = useClusters();
-  const unread = useNotificationStore((s) => s.unread);
+  const incidents = useOpenIncidents();
   const desktop = useMediaQuery('(min-width: 768px)');
 
   const rows = useMemo(() => toHostRows(servers), [servers]);
@@ -69,11 +70,11 @@ export default function DashboardPage() {
               </span>
               <Sep />
               <span>{containers.running} containers running</span>
-              {unread > 0 && (
+              {incidents > 0 && (
                 <>
                   <Sep />
                   <Link to="/alerts" className="hover:text-text-primary">
-                    {unread} unread alert{unread === 1 ? '' : 's'}
+                    {incidents} open incident{incidents === 1 ? '' : 's'}
                   </Link>
                 </>
               )}
@@ -90,6 +91,8 @@ export default function DashboardPage() {
         ) : (
           <OverviewKpis rows={rows} totals={totals} containers={containers} />
         )}
+
+        <ActiveIncidents />
 
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
           <Panel

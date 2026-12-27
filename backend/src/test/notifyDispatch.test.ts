@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fmtTime, fmtDuration, notifyDispatcher } from '../services/notifyDispatch';
-import type { MetricSnapshot } from '../types';
+import { fmtTime, fmtDuration } from '../services/time';
 
 /* ------------------------------------------------------------------ */
 /* Timestamp format — canonical YYYY-MM-DD HH:mm:ss, zero-padded      */
@@ -36,60 +35,4 @@ test('fmtDuration formats hours', () => {
 
 test('fmtDuration clamps negative elapsed to zero', () => {
   assert.equal(fmtDuration(10_000, 0), '0s');
-});
-
-/* ------------------------------------------------------------------ */
-/* State machine behavior                                              */
-/* ------------------------------------------------------------------ */
-
-function snap(serverId: string, status: MetricSnapshot['status'], overrides: Partial<MetricSnapshot> = {}): MetricSnapshot {
-  return {
-    serverId,
-    timestamp: Date.now(),
-    cpu: status === 'degraded' ? 96 : 12,
-    cpuCores: 4,
-    ramUsedGb: 2,
-    ramTotalGb: 16,
-    diskUsedGb: 10,
-    diskTotalGb: 100,
-    tempC: status === 'degraded' ? 75 : 45,
-    netUpMbps: 1,
-    netDownMbps: 1,
-    load: 0.5,
-    uptimeSeconds: 3600,
-    processes: 100,
-    status,
-    reachability: status === 'offline' ? 'unreachable' : 'accessible',
-    health: status === 'online' ? 100 : 50,
-    sensors: [],
-    ...overrides,
-  };
-}
-
-test('state machine: first observation seeds silently (no crash, no throw)', () => {
-  notifyDispatcher.checkStateChanges([snap('srv-a', 'online')]);
-});
-
-test('state machine: repeated identical polls do not re-trigger transitions', () => {
-  // Same status across many polling cycles must be a silent no-op path.
-  for (let i = 0; i < 5; i++) {
-    notifyDispatcher.checkStateChanges([snap('srv-dedupe', 'online')]);
-  }
-});
-
-test('state machine: offline→offline polls stay deduplicated after transition', () => {
-  notifyDispatcher.checkStateChanges([snap('srv-off', 'online')]);
-  notifyDispatcher.checkStateChanges([snap('srv-off', 'offline')]);
-  for (let i = 0; i < 5; i++) {
-    notifyDispatcher.checkStateChanges([snap('srv-off', 'offline')]);
-  }
-});
-
-test('state machine: full lifecycle online→offline→online→degraded→online', () => {
-  const id = 'srv-cycle';
-  notifyDispatcher.checkStateChanges([snap(id, 'online')]);
-  notifyDispatcher.checkStateChanges([snap(id, 'offline')]);
-  notifyDispatcher.checkStateChanges([snap(id, 'online')]);
-  notifyDispatcher.checkStateChanges([snap(id, 'degraded')]);
-  notifyDispatcher.checkStateChanges([snap(id, 'online')]);
 });

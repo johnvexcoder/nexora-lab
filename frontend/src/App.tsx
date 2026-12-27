@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { queryClient } from '@/api/queryClient';
 import { AppLayout } from '@/components/layout/AppLayout';
 import DashboardPage from '@/pages/DashboardPage';
 import ServersPage from '@/pages/ServersPage';
@@ -8,19 +9,10 @@ import WorkloadsPage from '@/pages/WorkloadsPage';
 import ExplorePage from '@/pages/ExplorePage';
 import LogsPage from '@/pages/LogsPage';
 import AlertsPage from '@/pages/AlertsPage';
+import IncidentPage from '@/pages/IncidentPage';
 import NetworkPage from '@/pages/NetworkPage';
 import SettingsPage from '@/pages/SettingsPage';
 import { RequireAuth } from '@/components/auth/RequireAuth';
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: 1,
-      refetchOnWindowFocus: false,
-      staleTime: 10_000,
-    },
-  },
-});
 
 export default function App() {
   return (
@@ -36,6 +28,7 @@ export default function App() {
             <Route path="/explore" element={<ExplorePage />} />
             <Route path="/logs" element={<LogsPage />} />
             <Route path="/alerts" element={<AlertsPage />} />
+            <Route path="/alerts/incidents/:id" element={<IncidentPage />} />
             <Route path="/network" element={<NetworkPage />} />
             <Route
               path="/settings"

@@ -2,10 +2,10 @@ import { NavLink } from 'react-router-dom';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { BrandMark } from '@/components/branding/BrandMark';
 import { Kbd, Tooltip } from '@/components/ui/primitives';
+import { useOpenIncidents } from '@/hooks/useAlerts';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { NAV_GROUPS, type NavItem } from '@/lib/navigation';
 import { cn } from '@/lib/utils';
-import { useNotificationStore } from '@/store/notifications';
 import { useUiStore } from '@/store/ui';
 
 function SidebarLink({ item, collapsed, count }: { item: NavItem; collapsed: boolean; count?: number }) {
@@ -64,7 +64,7 @@ function SidebarLink({ item, collapsed, count }: { item: NavItem; collapsed: boo
  */
 export function Sidebar() {
   const isDesktop = useMediaQuery('(min-width: 1024px)');
-  const unread = useNotificationStore((s) => s.unread);
+  const incidents = useOpenIncidents();
   const collapsed = useUiStore((s) => s.sidebarCollapsed);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
 
@@ -97,7 +97,7 @@ export function Sidebar() {
               <div className="eyebrow mb-1 px-2">{group.label}</div>
             )}
             {group.items.map((item) => (
-              <SidebarLink key={item.to} item={item} collapsed={collapsed} count={item.to === '/alerts' ? unread : undefined} />
+              <SidebarLink key={item.to} item={item} collapsed={collapsed} count={item.to === '/alerts' ? incidents : undefined} />
             ))}
           </div>
         ))}

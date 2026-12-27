@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { useNotifications } from '@/hooks/useNotifications';
 import { useNotificationStore } from '@/store/notifications';
 import { endpoints } from '@/api/endpoints';
+import { notificationPath } from '@/lib/alerts';
 import { relativeTime, cn } from '@/lib/utils';
 import { SEVERITY_META } from '@/lib/constants';
 import { Panel } from '@/components/mission/Panel';
@@ -17,7 +18,7 @@ export function RecentEventsPanel({ limit = 6, className }: { limit?: number; cl
   function openEvent(n: (typeof items)[number]) {
     markRead([n.id]);
     endpoints.notifications.read([n.id]).catch(() => undefined);
-    navigate(`/alerts?highlight=${encodeURIComponent(n.id)}`);
+    navigate(notificationPath(n));
   }
 
   return (
@@ -28,7 +29,7 @@ export function RecentEventsPanel({ limit = 6, className }: { limit?: number; cl
       flush
       className={className}
       actions={
-        <Link to="/alerts" className="rounded-sm px-1 text-xs text-text-muted transition-colors hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent">
+        <Link to="/alerts?tab=activity" className="rounded-sm px-1 text-xs text-text-muted transition-colors hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent">
           View all
         </Link>
       }

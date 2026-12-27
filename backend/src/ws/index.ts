@@ -6,6 +6,7 @@ import { loadSessionByCookieHeader, type SessionUser } from '../security/session
 import { getBoolSetting } from '../security/settings';
 import { config } from '../config';
 import { applySensorFlags } from '../security/features';
+import { guestScopeIncludes } from '../security/middleware';
 import { agentStreams, STREAM_PATH } from '../services/agentStream';
 
 /**
@@ -32,6 +33,7 @@ type PushMessage =
   | { type: 'connected'; data: { timestamp: number; user?: { username: string; role: string } | null } }
   | { type: 'telemetry'; data: MetricSnapshot[] }
   | { type: 'notifications'; data: Notification[] }
+  | { type: 'alerts'; data: Record<string, never> }
   | { type: 'ping'; data: { ts: number } };
 
 /**
@@ -39,6 +41,7 @@ type PushMessage =
  * connected clients. Message envelope:
  *   { type: 'telemetry', data: MetricSnapshot[] }
  *   { type: 'notifications', data: Notification[] }
+ *   { type: 'alerts', data: {} }     → something about alerts changed, fetch it
  *   { type: 'ping', data: { ts } }   → clients reply { type: 'pong' }
  *
  * Connections are closed GRACEFULLY (close frame + FIN) on timeout so proxies
@@ -49,6 +52,7 @@ export interface WsHandles {
   /** Push notifications to all connected WS clients (used for Docker events
    *  that bypass the Proxmox notification pipeline). */
   broadcastNotifications(notifications: Notification[]): void;
+  broadcastAlertsChanged(): void;
 }
 
 export function attachWebSocket(httpServer: HttpServer, broadcaster: TelemetryBroadcaster): WsHandles {
@@ -124,7 +128,11 @@ export function attachWebSocket(httpServer: HttpServer, broadcaster: TelemetryBr
   heartbeat.unref();
   wss.on('close', () => clearInterval(heartbeat));
 
-  return { wss, broadcastNotifications: (notifications: Notification[]) => broadcast(clients, { type: 'notifications', data: notifications }) };
+  return {
+    wss,
+    broadcastNotifications: (notifications: Notification[]) => broadcast(clients, { type: 'notifications', data: notifications }),
+    broadcastAlertsChanged: () => broadcast(clients, { type: 'alerts', data: {} }),
+  };
 }
 
 function send(client: WsClient, message: PushMessage): void {
@@ -135,6 +143,8 @@ function send(client: WsClient, message: PushMessage): void {
 
 function broadcast(clients: Set<WsClient>, message: PushMessage): void {
   const payload = JSON.stringify(message);
+  // Every role may see notifications; guests only when their scope says so
+  const membersOnly = (message.type === 'notifications' || message.type === 'alerts') && !guestScopeIncludes('notifications');
   for (const client of clients) {
     const session = loadSessionByCookieHeader(client.cookie);
     if (!session && (client.user || !getBoolSetting('access.guest.enabled'))) {
@@ -142,6 +152,7 @@ function broadcast(clients: Set<WsClient>, message: PushMessage): void {
       clients.delete(client);
       continue;
     }
+    if (membersOnly && !session) continue;
     if (client.socket.bufferedAmount > 1024 * 1024) {
       client.socket.terminate();
       clients.delete(client);

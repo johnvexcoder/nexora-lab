@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Blocks, Cpu, Plug, Send, Sparkles } from 'lucide-react';
+import { Blocks, Cpu, Plug, Sparkles } from 'lucide-react';
 import { endpoints } from '@/api/endpoints';
 import { Section, SaveBar, useSave } from './shared';
 import { Toggle } from '@/components/ui/forms';
@@ -10,7 +10,6 @@ import type { FeatureStatus } from '@/types/auth';
 const GROUP_META = {
   infrastructure: { label: 'Infrastructure', icon: Cpu },
   integrations: { label: 'Integrations', icon: Plug },
-  notifications: { label: 'Notifications', icon: Send },
   platform: { label: 'Platform', icon: Sparkles },
 } as const;
 

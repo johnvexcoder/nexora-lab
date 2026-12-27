@@ -15,6 +15,18 @@ import type {
   UserSession,
 } from '@/types/auth';
 import type {
+  AlertRule,
+  ChannelInput,
+  ChannelsResponse,
+  IncidentDetail,
+  IncidentList,
+  Mute,
+  MuteInput,
+  RuleInput,
+  RulePreview,
+  RulesResponse,
+} from '@/types/alerts';
+import type {
   BootStats,
   ClusterInfo,
   GlobalHealth,
@@ -34,6 +46,7 @@ import type {
   SearchResults,
   ServerRuntime,
   StatsHistoryPoint,
+  UsualResult,
 } from '@/types';
 
 export const endpoints = {
@@ -75,6 +88,31 @@ export const endpoints = {
   metrics: {
     catalog: () => api.get<MetricsCatalog>('/metrics/catalog'),
     query: (params: URLSearchParams) => api.get<MetricsQueryResult>(`/metrics/query?${params}`),
+    usual: (params: URLSearchParams) => api.get<UsualResult>(`/metrics/usual?${params}`),
+  },
+
+  alerts: {
+    incidents: (params: URLSearchParams) => api.get<IncidentList>(`/alerts/incidents?${params}`),
+    incident: (id: number) => api.get<IncidentDetail>(`/alerts/incidents/${id}`),
+    act: (id: number, action: 'acknowledge' | 'unacknowledge' | 'close') => api.post<{ ok: true }>(`/alerts/incidents/${id}/${action}`),
+    note: (id: number, text: string) => api.post<{ ok: true }>(`/alerts/incidents/${id}/notes`, { text }),
+
+    rules: () => api.get<RulesResponse>('/alerts/rules'),
+    previewRule: (rule: RuleInput) => api.post<RulePreview>('/alerts/rules/preview', rule),
+    createRule: (rule: RuleInput) => api.post<{ rule: AlertRule }>('/alerts/rules', rule),
+    updateRule: (id: string, rule: RuleInput) => api.put<{ rule: AlertRule }>(`/alerts/rules/${encodeURIComponent(id)}`, rule),
+    removeRule: (id: string) => api.delete<{ ok: true }>(`/alerts/rules/${encodeURIComponent(id)}`),
+
+    mutes: () => api.get<{ mutes: Mute[] }>('/alerts/mutes'),
+    createMute: (mute: MuteInput) => api.post<{ mute: Mute }>('/alerts/mutes', mute),
+    endMute: (id: string) => api.delete<{ outcome: 'ended' | 'deleted' }>(`/alerts/mutes/${encodeURIComponent(id)}`),
+
+    channels: () => api.get<ChannelsResponse>('/alerts/channels'),
+    createChannel: (channel: ChannelInput) => api.post<{ id: string }>('/alerts/channels', channel),
+    updateChannel: (id: string, channel: ChannelInput) => api.put<{ id: string }>(`/alerts/channels/${encodeURIComponent(id)}`, channel),
+    removeChannel: (id: string) => api.delete<{ ok: true }>(`/alerts/channels/${encodeURIComponent(id)}`),
+    testChannel: (id: string) => api.post<{ ok: true; simulated: boolean } | { ok: false; error: string }>(`/alerts/channels/${encodeURIComponent(id)}/test`),
+    saveSettings: (settings: { baseUrl: string }) => api.put<{ ok: true }>('/alerts/settings', settings),
   },
 
   logs: {

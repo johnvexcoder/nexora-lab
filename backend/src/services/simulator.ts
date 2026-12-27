@@ -41,8 +41,8 @@ export class Simulator {
 
       const snapshots = this.engine.tick(elapsedSec);
 
-      // Derive notifications from the new telemetry.
-      const notifications = this.notificationGenerator.generate(snapshots, now);
+      // Everyday notices; alerts come from the alert engine.
+      const notifications = this.notificationGenerator.generate(now);
 
       this.tickListeners.forEach((l) => l(snapshots));
       if (notifications.length > 0) {

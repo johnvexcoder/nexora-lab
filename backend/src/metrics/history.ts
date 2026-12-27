@@ -35,10 +35,14 @@ export interface HistoryQuery {
   minStep?: number;
 }
 
+/** Time between two samples of a host. */
+export function samplingMs(): number {
+  return config.mockMode ? config.telemetryIntervalMs : config.proxmox.enabled ? config.proxmox.pollIntervalMs : 5_000;
+}
+
 /** Twice the sampling interval, so a healthy series has no empty buckets. */
 function minStepMs(): number {
-  const sampling = config.mockMode ? config.telemetryIntervalMs : config.proxmox.enabled ? config.proxmox.pollIntervalMs : 5_000;
-  return Math.max(15_000, sampling * 2);
+  return Math.max(15_000, samplingMs() * 2);
 }
 
 /** Longest window worth asking for. */

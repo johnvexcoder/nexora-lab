@@ -75,5 +75,4 @@ export interface NotificationsProvider {
   markAllRead(): void;
   /** engine pushes new notifications here at boot of each tick */
   ingest(n: Notification): void;
-  clear(): void;
 }

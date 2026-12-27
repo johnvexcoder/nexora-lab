@@ -12,6 +12,7 @@ import { featureEnabled, applySensorFlags } from '../security/features';
 import { listQuickActions } from '../services/quickActions';
 import { listUsers, getUserByUsername } from '../security/users';
 import { notifyDispatcher } from '../services/notifyDispatch';
+import { activeAlertCount } from '../alerts/engine';
 import crypto from 'node:crypto';
 
 export interface ApiContext {
@@ -77,7 +78,7 @@ export function createRouter(ctx: ApiContext): Router {
   });
 
   router.get('/health/global', requireAuthOrGuest('dashboard.view', 'cpu'), (_req: Request, res: Response) => {
-    res.json(metrics.getGlobalHealth());
+    res.json({ ...metrics.getGlobalHealth(), activeAlerts: activeAlertCount() });
   });
 
   router.get('/stats', requireAuthOrGuest('dashboard.view', 'cpu'), (_req: Request, res: Response) => {

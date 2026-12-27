@@ -141,6 +141,8 @@ export interface Notification {
   timestamp: number;
   read: boolean;
   serverId?: string;
+  /** The incident this is about. */
+  incidentId?: number;
 }
 
 export type NetworkNodeType =
@@ -280,6 +282,29 @@ export interface MetricsQueryResult {
   degraded: boolean;
   series: MetricSeries[];
   previous: { from: number; to: number; series: MetricSeries[] } | null;
+}
+
+/** A stretch in which a host was outside its usual range. */
+export interface UnusualPeriod {
+  from: number;
+  to: number;
+  direction: 'above' | 'below';
+  value: number;
+}
+
+export interface UsualResult {
+  metric: HistoryMetric;
+  /** Days of history the usual range is learned from. */
+  days: number;
+  hosts: Array<{
+    hostId: string;
+    /** Whether there is enough history to tell. */
+    known: boolean;
+    periods: UnusualPeriod[];
+    /** Only for the host asked for as `band`, on the grid of the query. */
+    low?: Array<number | null>;
+    high?: Array<number | null>;
+  }>;
 }
 
 export type LogLevel = 'critical' | 'error' | 'warning' | 'info' | 'debug';

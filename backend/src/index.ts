@@ -22,6 +22,10 @@ import { purgeSimulatedLogs } from './logs/store';
 import { bootstrapSecurity } from './security/boot';
 import { startBackupScheduler } from './services/backupScheduler';
 import { notifyDispatcher } from './services/notifyDispatch';
+import { startAlerts } from './alerts/engine';
+import { onAlertsChanged } from './alerts/changes';
+import { prepareRules } from './alerts/store';
+import { seedDemoIncidents } from './services/demoAlerts';
 import { registerNotificationBus } from './services/notificationBus';
 import { startSslChecker } from './services/sslChecker';
 import { startUptimeKumaMonitor } from './services/uptimeKumaMonitor';
@@ -41,10 +45,9 @@ async function bootstrap(): Promise<void> {
   // can ingest + dispatch directly without going through the broadcaster pipeline.
   const notifications = new MockNotificationsProvider();
 
-  /** Push a notification to the database, Telegram/Email, and WebSocket clients. */
+  /** Push a notification to the database and WebSocket clients. */
   const dispatchNotification = (n: Notification): void => {
     notifications.ingest(n);
-    notifyDispatcher.dispatchNotifications([n]);
     wsBroadcastNotifications([n]);
   };
 
@@ -92,7 +95,8 @@ async function bootstrap(): Promise<void> {
         const docker = new DockerMetricsProvider();
         docker.onContainerStateChange = (name, image, event) => {
           // A stop event alone is not crash evidence → report OFFLINE, never CRASHED.
-          const severity: 'critical' | 'success' = event === 'stopped' ? 'critical' : 'success';
+          // Whether it matters is up to the alert rules; this only records it.
+          const severity: 'warning' | 'success' = event === 'stopped' ? 'warning' : 'success';
           const title = event === 'stopped'
             ? 'SERVICE ALERT'
             : 'SERVICE RECOVERED';
@@ -139,26 +143,22 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  // Ingest live notifications from the broadcaster (Proxmox) + dispatch to
-  // external channels. Docker notifications bypass this — they go through
-  // dispatchNotification() directly.
+  // Ingest live notifications from the broadcaster (Proxmox storage, demo
+  // notices). Docker notifications go through dispatchNotification() directly.
   broadcaster.onNotifications((items) => {
-    items.forEach((n) => notifications.ingest(n));
-    notifyDispatcher.dispatchNotifications(items);
+    for (const n of items) {
+      notifications.ingest(n);
+      if (n.severity === 'warning' || n.severity === 'critical') notifyDispatcher.notifyStorage(n.title, n.message, n.severity);
+    }
   });
 
   // Record every tick exactly once, whichever provider produced it.
   broadcaster.onTick((snapshots) => insertMetrics(snapshots));
 
-  // Detect server state transitions (online/offline/degraded) and notify.
-  broadcaster.onTick((snapshots) => {
-    notifyDispatcher.checkStateChanges(snapshots);
-  });
-
   const app = createApp({ metrics, notifications });
   const server = http.createServer(app);
 
-  const { broadcastNotifications } = attachWebSocket(server, broadcaster);
+  const { broadcastNotifications, broadcastAlertsChanged } = attachWebSocket(server, broadcaster);
   wsBroadcastNotifications = broadcastNotifications;
 
   // Flush any Docker notifications that arrived before the WS handle was ready.
@@ -167,14 +167,18 @@ async function bootstrap(): Promise<void> {
   }
 
   // Wire the shared notification bus so agent routes can dispatch notifications
-  registerNotificationBus(
-    (n) => notifications.ingest(n),
-    (items) => notifyDispatcher.dispatchNotifications(items),
-    (items) => broadcastNotifications(items),
-  );
+  registerNotificationBus((n) => notifications.ingest(n), broadcastNotifications);
+
+  prepareRules();
+  if (config.mockMode) {
+    const incidents = seedDemoIncidents(metrics);
+    if (incidents > 0) console.log(`[nexora] seeded ${incidents} demo incidents`);
+  }
+  onAlertsChanged(broadcastAlertsChanged);
 
   startMetricsHistory();
   startLogStore();
+  startAlerts(metrics);
   startBackupScheduler();
   startSslChecker();
   startUptimeKumaMonitor();

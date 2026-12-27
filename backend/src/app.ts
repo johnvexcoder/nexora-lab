@@ -4,6 +4,7 @@ import { createRouter, type ApiContext } from './routes';
 import { createAuthRouter } from './auth/routes';
 import { createAdminRouter } from './admin/routes';
 import { createAgentRouter } from './routes/agent';
+import { createAlertsRouter } from './routes/alerts';
 import { createLogsRouter } from './routes/logs';
 import { createMetricsRouter, createPrometheusHandler } from './routes/metrics';
 import { securityHeaders } from './security/headers';
@@ -86,6 +87,7 @@ export function createApp(ctx: ApiContext): Express {
   app.use('/api/agent', createAgentRouter());
   app.use('/api/metrics', createMetricsRouter(ctx.metrics));
   app.use('/api/logs', createLogsRouter(ctx.metrics));
+  app.use('/api/alerts', createAlertsRouter(ctx.metrics));
   app.use('/api', createRouter(ctx));
 
   // SPA-ish friendly 404 for unknown API routes.

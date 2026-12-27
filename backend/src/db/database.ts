@@ -33,6 +33,7 @@ export interface NotificationRow {
   timestamp: number;
   read: number;
   server_id: string | null;
+  incident_id: number | null;
 }
 
 export function getDb(): Database.Database {
@@ -127,6 +128,127 @@ function migrate(database: Database.Database): void {
       created_by TEXT NOT NULL,
       created_at INTEGER NOT NULL
     );
+
+    -- Alerting. 'simulated' separates what the demo made from the real thing;
+    -- every query filters on it, and going live deletes the demo's rows.
+    CREATE TABLE IF NOT EXISTS alert_rules (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      severity TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      condition TEXT NOT NULL,
+      hosts TEXT NOT NULL DEFAULT '[]',
+      except_hosts INTEGER NOT NULL DEFAULT 0,
+      note TEXT NOT NULL DEFAULT '',
+      simulated INTEGER NOT NULL DEFAULT 0,
+      created_by TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    -- status: open, acknowledged or resolved. notify_at is set while a message
+    -- about the incident is due.
+    CREATE TABLE IF NOT EXISTS incidents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      severity TEXT NOT NULL,
+      status TEXT NOT NULL,
+      opened_at INTEGER NOT NULL,
+      last_alert_at INTEGER NOT NULL,
+      acknowledged_at INTEGER,
+      acknowledged_by TEXT,
+      resolved_at INTEGER,
+      resolved_by TEXT,
+      notify_at INTEGER,
+      notified_at INTEGER,
+      notified_severity TEXT,
+      simulated INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_incidents_open ON incidents(status, opened_at);
+
+    -- One row per time a rule fired for a host (and container).
+    CREATE TABLE IF NOT EXISTS alerts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      rule_id TEXT NOT NULL,
+      rule_name TEXT NOT NULL,
+      host TEXT NOT NULL,
+      host_name TEXT NOT NULL,
+      resource TEXT NOT NULL DEFAULT '',
+      severity TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      value REAL,
+      started_at INTEGER NOT NULL,
+      fired_at INTEGER NOT NULL,
+      resolved_at INTEGER,
+      resolution TEXT,
+      muted INTEGER NOT NULL DEFAULT 0,
+      incident_id INTEGER REFERENCES incidents(id) ON DELETE CASCADE,
+      simulated INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_alerts_firing ON alerts(rule_id, host, resource) WHERE resolved_at IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_alerts_incident ON alerts(incident_id);
+    CREATE INDEX IF NOT EXISTS idx_alerts_fired ON alerts(fired_at);
+
+    CREATE TABLE IF NOT EXISTS incident_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      incident_id INTEGER NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+      ts INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      actor TEXT NOT NULL DEFAULT '',
+      text TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_incident_events ON incident_events(incident_id, ts);
+
+    -- Silences (from now for a while) and maintenance windows (planned, may repeat).
+    CREATE TABLE IF NOT EXISTS alert_mutes (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      name TEXT NOT NULL,
+      hosts TEXT NOT NULL DEFAULT '[]',
+      rules TEXT NOT NULL DEFAULT '[]',
+      starts_at INTEGER NOT NULL,
+      ends_at INTEGER,
+      repeat TEXT,
+      simulated INTEGER NOT NULL DEFAULT 0,
+      created_by TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
+
+    -- Which incidents a channel hears about. Channels are rows in integrations.
+    CREATE TABLE IF NOT EXISTS alert_routes (
+      channel_id TEXT PRIMARY KEY,
+      enabled INTEGER NOT NULL,
+      min_severity TEXT NOT NULL,
+      hosts TEXT NOT NULL DEFAULT '[]',
+      resolved INTEGER NOT NULL,
+      system INTEGER NOT NULL,
+      repeat_minutes INTEGER NOT NULL
+    );
+
+    -- Messages on their way out, so a restart or an outage loses none.
+    CREATE TABLE IF NOT EXISTS alert_deliveries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      channel_id TEXT NOT NULL,
+      incident_id INTEGER REFERENCES incidents(id) ON DELETE CASCADE,
+      event TEXT NOT NULL,
+      message TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      next_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      done_at INTEGER,
+      error TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_deliveries_pending ON alert_deliveries(channel_id, id) WHERE status = 'pending';
+    CREATE INDEX IF NOT EXISTS idx_deliveries_incident ON alert_deliveries(incident_id);
+
+    -- Containers that were seen running. stopped_at is set once they no longer are.
+    CREATE TABLE IF NOT EXISTS alert_containers (
+      host TEXT NOT NULL,
+      name TEXT NOT NULL,
+      stopped_at INTEGER,
+      PRIMARY KEY (host, name)
+    ) WITHOUT ROWID;
 
     CREATE TABLE IF NOT EXISTS notifications (
       id TEXT PRIMARY KEY,
@@ -265,6 +387,11 @@ function migrate(database: Database.Database): void {
     database.exec('ALTER TABLE metrics ADD COLUMN simulated INTEGER NOT NULL DEFAULT 0');
   }
 
+  const notificationColumns = database.prepare('PRAGMA table_info(notifications)').all() as Array<{ name: string }>;
+  if (!notificationColumns.some((c) => c.name === 'incident_id')) {
+    database.exec('ALTER TABLE notifications ADD COLUMN incident_id INTEGER');
+  }
+
   const userColumns = database.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
   const hasColumn = (name: string) => userColumns.some((c) => c.name === name);
   if (!hasColumn('email')) database.exec('ALTER TABLE users ADD COLUMN email TEXT');
@@ -392,8 +519,8 @@ export function insertNotification(notification: NotificationRow): void {
   const database = getDb();
   database
     .prepare(
-      `INSERT OR IGNORE INTO notifications (id, title, message, severity, timestamp, read, server_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR IGNORE INTO notifications (id, title, message, severity, timestamp, read, server_id, incident_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       notification.id,
@@ -403,6 +530,7 @@ export function insertNotification(notification: NotificationRow): void {
       notification.timestamp,
       notification.read,
       notification.server_id,
+      notification.incident_id,
     );
 }
 
@@ -413,6 +541,11 @@ export function getNotifications(limit: number, offset = 0): NotificationRow[] {
       `SELECT * FROM notifications ORDER BY timestamp DESC LIMIT ? OFFSET ?`,
     )
     .all(limit, offset) as NotificationRow[];
+}
+
+/** Demo examples have no place in the feed of a real lab. */
+export function purgeSeedNotifications(): void {
+  getDb().prepare(`DELETE FROM notifications WHERE id LIKE 'ntf-seed-%' OR id LIKE 'ntf-demo-%'`).run();
 }
 
 export function getUnreadCount(): number {

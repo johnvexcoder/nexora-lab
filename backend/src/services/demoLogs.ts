@@ -18,6 +18,12 @@ const SEED_MS = 24 * 3_600_000;
 const INCIDENT_EVERY_MS = 5 * 3_600_000;
 const INCIDENT_MS = 4 * 60_000;
 
+/** When the database was down during the seeded day, newest first. */
+export function demoDatabaseOutages(now: number): number[] {
+  const last = Math.floor(now / INCIDENT_EVERY_MS) * INCIDENT_EVERY_MS;
+  return Array.from({ length: SEED_MS / INCIDENT_EVERY_MS }, (_, i) => last - i * INCIDENT_EVERY_MS).filter((t) => t > now - SEED_MS && t + 10 * 60_000 < now);
+}
+
 const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)];
 const int = (min: number, max: number) => min + Math.floor(Math.random() * (max - min + 1));
 const lan = () => `192.168.1.${int(20, 240)}`;

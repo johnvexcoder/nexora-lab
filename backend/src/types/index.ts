@@ -164,7 +164,8 @@ export interface Notification {
   timestamp: number;
   read: boolean;
   serverId?: string;
-  acknowledged?: boolean;
+  /** The incident this is about, when it is about one. */
+  incidentId?: number;
 }
 
 export type NetworkNodeType =
@@ -241,18 +242,6 @@ export interface GlobalHealth {
   avgCpu: number;
   avgRam: number;
   totalUptimePercent: number;
-}
-
-export interface Incident {
-  id: string;
-  serverId: string;
-  serverName: string;
-  type: string;
-  severity: Severity;
-  message: string;
-  startedAt: number;
-  resolvedAt: number | null;
-  resolved: boolean;
 }
 
 export interface BootStats {

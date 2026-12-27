@@ -2,7 +2,6 @@ import type { MetricsProvider, TelemetryBroadcaster, ProviderDiagnostics, Docker
 import type { BootStats, ClusterInfo, GlobalHealth, MetricSnapshot, NetworkLink, NetworkNode, Notification, QuickStat, ServerRuntime } from '../types';
 import { getAgentServers, getAgentDockerHostProfiles } from './agentServers';
 import { getNetworkBandwidth } from '../services/networkBandwidth';
-import { NotificationGenerator } from '../telemetry/notification-generator';
 import { calculateHierarchicalLayout, applyLayout } from './hierarchicalLayout';
 import { round } from '../telemetry/random';
 
@@ -16,9 +15,7 @@ type NotificationListener = (notifications: Notification[]) => void;
  */
 export class AgentMetricsProvider implements MetricsProvider, TelemetryBroadcaster {
   private tickListeners: TickListener[] = [];
-  private notifListeners: NotificationListener[] = [];
   private interval: NodeJS.Timeout | null = null;
-  private readonly generator = new NotificationGenerator({ ambient: false });
   private runtimes: ServerRuntime[] = [];
 
   async start(): Promise<void> {
@@ -56,18 +53,15 @@ export class AgentMetricsProvider implements MetricsProvider, TelemetryBroadcast
       sensors: r.sensors,
     }));
 
-    const notifications = this.generator.generate(snapshots, now);
     this.tickListeners.forEach(l => l(snapshots));
-    if (notifications.length > 0) this.notifListeners.forEach(l => l(notifications));
   }
 
   onTick(listener: TickListener): void {
     this.tickListeners.push(listener);
   }
 
-  onNotifications(listener: NotificationListener): void {
-    this.notifListeners.push(listener);
-  }
+  /** Agents report no notices of their own; alert rules watch their hosts. */
+  onNotifications(_listener: NotificationListener): void {}
 
   getServers(): ServerRuntime[] {
     return this.runtimes;

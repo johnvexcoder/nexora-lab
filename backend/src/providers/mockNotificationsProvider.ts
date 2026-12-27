@@ -6,18 +6,19 @@ import {
   insertNotification,
   markNotificationsRead,
   markAllNotificationsRead,
+  purgeSeedNotifications,
 } from '../db/database';
 import { SEED_NOTIFICATIONS } from '../mock-data/notifications';
+import { config } from '../config';
 
 /**
- * Mock notifications provider backed by SQLite. Seed data is written once at
- * boot; live notifications flow in from the generator via `ingest`.
+ * The notification feed, backed by SQLite. A demo starts with a few examples;
+ * live notifications flow in via `ingest`.
  */
 export class MockNotificationsProvider implements NotificationsProvider {
-  private inMemory: Notification[] = [];
-
   constructor() {
-    this.seedIfEmpty();
+    if (config.mockMode) this.seedIfEmpty();
+    else purgeSeedNotifications();
   }
 
   private seedIfEmpty(): void {
@@ -31,9 +32,6 @@ export class MockNotificationsProvider implements NotificationsProvider {
   }
 
   ingest(n: Notification): void {
-    this.inMemory.unshift(n);
-    if (this.inMemory.length > 50) this.inMemory.length = 50;
-
     insertNotification({
       id: n.id,
       title: n.title,
@@ -42,48 +40,32 @@ export class MockNotificationsProvider implements NotificationsProvider {
       timestamp: n.timestamp,
       read: n.read ? 1 : 0,
       server_id: n.serverId ?? null,
+      incident_id: n.incidentId ?? null,
     });
   }
 
   list(limit: number, offset = 0): Notification[] {
-    const recent = new Map<string, Notification>();
-    for (const n of this.inMemory) recent.set(n.id, n);
-
-    const rows = getNotifications(limit + this.inMemory.length, offset);
-    const merged = rows
-      .map((r) => ({
-        id: r.id,
-        title: r.title,
-        message: r.message,
-        severity: r.severity as Notification['severity'],
-        timestamp: r.timestamp,
-        read: r.read === 1,
-        serverId: r.server_id ?? undefined,
-      }))
-      .sort((a, b) => b.timestamp - a.timestamp)
-      .slice(0, limit);
-
-    return merged;
+    return getNotifications(limit, offset).map((r) => ({
+      id: r.id,
+      title: r.title,
+      message: r.message,
+      severity: r.severity as Notification['severity'],
+      timestamp: r.timestamp,
+      read: r.read === 1,
+      serverId: r.server_id ?? undefined,
+      incidentId: r.incident_id ?? undefined,
+    }));
   }
 
   unreadCount(): number {
-    return this.inMemory.filter((n) => !n.read).length + getUnreadCount();
+    return getUnreadCount();
   }
 
   markRead(ids: string[]): void {
-    const set = new Set(ids);
-    this.inMemory.forEach((n) => {
-      if (set.has(n.id)) n.read = true;
-    });
     markNotificationsRead(ids);
   }
 
   markAllRead(): void {
-    this.inMemory.forEach((n) => (n.read = true));
     markAllNotificationsRead();
-  }
-
-  clear(): void {
-    this.inMemory = [];
   }
 }
