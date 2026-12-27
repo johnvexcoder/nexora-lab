@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Activity, Box, ChartLine, Check, Copy, RefreshCw } from 'lucide-react';
+import { Activity, Box, ChartLine, Check, Copy, RefreshCw, ScrollText } from 'lucide-react';
 import { MetricChart, METRIC_DEFS } from '@/components/charts/MetricChart';
 import { HardwareTelemetry } from '@/components/hardware/HardwareTelemetry';
 import { HostTable } from '@/components/fleet/HostTable';
+import { HostLogs } from '@/components/logs/HostLogs';
 import { KpiTile } from '@/components/mission/KpiTile';
 import { Meter } from '@/components/mission/Meter';
 import { Panel } from '@/components/mission/Panel';
@@ -17,6 +18,7 @@ import { useTelemetry } from '@/hooks/useTelemetry';
 import { CAPABILITY_META, REACH_META } from '@/lib/constants';
 import { distroLabel } from '@/lib/distro';
 import { formatCapacity, formatRate, formatUptimeShort, toHostRows, toneFor, TONE_TEXT } from '@/lib/fleetModel';
+import { containerLogsPath } from '@/lib/logs';
 import { relativeTime, cn } from '@/lib/utils';
 import { SEVERITY_META } from '@/lib/constants';
 import type { MetricKey, Notification } from '@/types';
@@ -216,6 +218,15 @@ export default function ServerDetailPage() {
                     <span className={cn('size-1.5 rounded-full', c.running ? 'bg-success' : 'bg-text-faint')} aria-hidden="true" />
                     {c.running ? 'Running' : 'Stopped'}
                   </span>
+                  <Tooltip content="Logs">
+                    <Link
+                      to={containerLogsPath(spec.hostname, c.name)}
+                      aria-label={`Logs of ${c.name}`}
+                      className="flex size-6 shrink-0 items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
+                    >
+                      <ScrollText className="size-3.5" />
+                    </Link>
+                  </Tooltip>
                 </li>
               ))}
             </ul>
@@ -257,6 +268,8 @@ export default function ServerDetailPage() {
           )}
         </Panel>
       </div>
+
+      <HostLogs serverId={spec.id} hostname={spec.hostname} />
 
       <Panel id="system" title="System" flush>
         <dl className="grid sm:grid-cols-2 xl:grid-cols-4">

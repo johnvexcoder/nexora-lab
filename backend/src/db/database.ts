@@ -119,6 +119,15 @@ function migrate(database: Database.Database): void {
       last_ts INTEGER NOT NULL
     );
 
+    -- Log searches people named and kept. The logs themselves are in logs.db.
+    CREATE TABLE IF NOT EXISTS log_queries (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      query TEXT NOT NULL,
+      created_by TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS notifications (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,

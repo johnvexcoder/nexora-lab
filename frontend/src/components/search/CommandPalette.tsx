@@ -2,13 +2,17 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Command } from 'cmdk';
-import { Bell, CornerDownLeft, Keyboard, Moon, PanelLeft, Rows3, Search, Server, Sun, Zap } from 'lucide-react';
+import { Bell, CornerDownLeft, Keyboard, Moon, PanelLeft, Rows3, ScrollText, Search, Server, Sun, Zap } from 'lucide-react';
 import { endpoints } from '@/api/endpoints';
 import { StatusDot } from '@/components/ui/Status';
 import { Kbd } from '@/components/ui/primitives';
+import { useSavedLogQueries } from '@/hooks/useLogs';
 import { useTelemetry } from '@/hooks/useTelemetry';
+import { fieldFilter } from '@/lib/logQuery';
+import { logsPath } from '@/lib/logs';
 import { NAV_ITEMS } from '@/lib/navigation';
 import { cn } from '@/lib/utils';
+import { useAuthStore } from '@/store/auth';
 import { useTheme } from '@/store/theme';
 import { useUiStore } from '@/store/ui';
 import type { SearchResults } from '@/types';
@@ -19,6 +23,7 @@ import type { SearchResults } from '@/types';
  * server, so they always pass.
  */
 function filter(value: string, search: string, keywords?: string[]): number {
+  if (value.startsWith('remote:logs')) return 0.1; // always there, always last
   if (value.startsWith('remote:')) return 1;
   const hay = `${value} ${(keywords ?? []).join(' ')}`.toLowerCase();
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
@@ -88,6 +93,11 @@ export function CommandPalette() {
     staleTime: 5_000,
   });
   const remote: SearchResults = (trimmed.length > 1 && data) || { servers: [], notifications: [], actions: [] };
+
+  const canReadLogs = useAuthStore((s) => s.has)('logs.view');
+  const { data: saved } = useSavedLogQueries(open && canReadLogs);
+  // Only once logs are what is being asked for, or every host shows up twice
+  const wantsLogs = canReadLogs && /^logs?\b/i.test(trimmed);
 
   const hosts = useMemo(
     () => [...servers].sort((a, b) => a.spec.name.localeCompare(b.spec.name)),
@@ -171,6 +181,37 @@ export function CommandPalette() {
           </Command.Group>
         )}
 
+        {wantsLogs && (
+          <Command.Group heading="Logs" className={GROUP}>
+            {hosts.map((s) => (
+              <Item
+                key={s.spec.id}
+                value={`logs ${s.spec.name} ${s.spec.id}`}
+                keywords={[s.spec.hostname]}
+                onSelect={() => run(() => navigate(logsPath(fieldFilter('host', s.spec.hostname))))}
+                icon={<ScrollText />}
+                title={`Logs of ${s.spec.name}`}
+              />
+            ))}
+          </Command.Group>
+        )}
+
+        {canReadLogs && saved && saved.queries.length > 0 && (
+          <Command.Group heading="Saved log searches" className={GROUP}>
+            {saved.queries.map((q) => (
+              <Item
+                key={q.id}
+                value={`saved ${q.name} ${q.id}`}
+                keywords={['logs', q.query]}
+                onSelect={() => run(() => navigate(logsPath(q.query)))}
+                icon={<ScrollText />}
+                title={q.name}
+                subtitle={<span className="font-mono">{q.query}</span>}
+              />
+            ))}
+          </Command.Group>
+        )}
+
         {remote.notifications.length > 0 && (
           <Command.Group heading="Alerts" className={GROUP}>
             {remote.notifications.map((n) => (
@@ -231,6 +272,12 @@ export function CommandPalette() {
             trailing={<Kbd>?</Kbd>}
           />
         </Command.Group>
+
+        {canReadLogs && trimmed.length > 1 && !wantsLogs && (
+          <Command.Group heading="Logs" className={GROUP}>
+            <Item value="remote:logs" onSelect={() => run(() => navigate(logsPath(trimmed)))} icon={<ScrollText />} title={`Search logs for “${trimmed}”`} />
+          </Command.Group>
+        )}
       </Command.List>
 
       <div className={cn('flex h-9 items-center gap-4 border-t border-surface-border px-4 text-[11px] text-text-muted')}>

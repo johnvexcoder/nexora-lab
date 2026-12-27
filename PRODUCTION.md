@@ -105,7 +105,7 @@ nexora.example.com {
 }
 ```
 
-Replace the hostname with your own and arrange certificate issuance. Caddy handles WebSocket upgrades. Other proxies must forward `/`, `/api/`, `/ws` and `/api/agent/stream`, preserve Host, and support WebSocket upgrades with a long read timeout. A proxy in another container cannot use its own loopback to reach Nexora Lab: use an explicitly configured private network instead.
+Replace the hostname with your own and arrange certificate issuance. Caddy handles WebSocket upgrades. Other proxies must forward `/`, `/api/`, `/ws` and `/api/agent/stream`, preserve Host, and support WebSocket upgrades with a long read timeout. They must also pass `/api/logs/tail` on without buffering, or live logs arrive late. A proxy in another container cannot use its own loopback to reach Nexora Lab: use an explicitly configured private network instead.
 
 Set `DEPLOYMENT_PROFILE=hardened`, `COOKIE_SECURE=true`, `CORS_ORIGIN=https://nexora.example.com`, `MOCK_MODE=false`, a 32+ character random encryption key, and verified Proxmox TLS. Recreate the containers. Permit only the proxy's TCP/443 (and TCP/80 if required for certificate issuance) externally. Keep 3000/4000 unreachable externally. The agent mTLS port (4443) terminates TLS itself and must not sit behind a TLS-terminating proxy; forward it as plain TCP if agents connect from outside, and set `AGENT_TLS_PUBLIC_URL=https://HOST:PORT` (or `AGENT_TLS_PUBLIC_PORT`) when the address agents use differs from the dashboard host and port 4443. Test HTTPS login, Secure cookies, logout, WebSocket updates, and agent pairing through the real proxy. Do not publish until these checks pass. Public `/api/health` is coarse liveness, not confirmation that every monitored host is reachable; authenticated `/api/diagnostics` provides provider detail.
 
@@ -145,6 +145,42 @@ scrape_configs:
 ```
 
 The token reads host names, addresses and container names, so treat it like a password. Host metrics use the same names in the export and in VictoriaMetrics (`nexora_host_cpu_percent`, `nexora_host_up`, …).
+
+## Logs
+
+Nexora can collect the systemd journal and container logs of every host and search them on the **Logs** page. It is **off by default**, because logs can contain personal data and secrets that applications print. Turn it on per host with the native agent (v3); the Node.js and Compose agents don't send logs.
+
+On a new host, tick **Send its logs** next to the install command, or add `--logs` to it. On a host that already runs the agent, run the installer again; it upgrades the agent, turns logs on and lets it read the system journal:
+
+```sh
+curl -fsSL https://github.com/johnvexcoder/nexora-agent/releases/latest/download/get.sh | sudo sh -s -- --logs
+```
+
+Add `--docker` for container logs, unless the agent already has access to the socket. The host then appears on the Logs page, where the host count opens a list of what each host sends and what is stopping it. `nexora-agent diagnose` says the same on the host. The agent's README covers excluding units and containers, and the rate limit.
+
+- **Who can read logs:** every signed-in user, viewers included. Guests can't, unless you allow logs under Settings → Access → Guest access.
+- **What is kept:** 7 days or 1 GB, whichever comes first (`LOG_HISTORY_DAYS`, `LOG_HISTORY_MAX_MB`), in `logs.db` in the data volume. Allow for that much more disk space.
+- **Outages:** agents wait while the Core is down and then catch up from the host's own logs, up to 24 hours back.
+- **Backups:** `logs.db` is **not** in Nexora's backups. After a restore the Logs page starts empty and fills up again, unless you use VictoriaLogs (below). Saved searches are part of the backup.
+
+### Long-term logs
+
+To keep logs for months, run the bundled [VictoriaLogs](https://docs.victoriametrics.com/victorialogs/) container. Set in `.env`:
+
+```dotenv
+COMPOSE_PROFILES=logs
+VICTORIALOGS_URL=http://victorialogs:9428
+LOGS_RETENTION_DAYS=90
+```
+
+Use `COMPOSE_PROFILES=metrics,logs` to run it next to VictoriaMetrics. Then `docker compose up -d --wait`. Lines already collected are copied first.
+
+- Recent lines still come from `logs.db`, so search and live view keep working when VictoriaLogs is down. Older lines are then missing, with a notice on the page. New lines wait in `logs.db` and are sent once it is back, as long as that is within the limits above.
+- If `logs.db` is lost, for example after a restore, lines already in VictoriaLogs can be searched again as soon as Nexora has reached it.
+- Allow about 1 CPU and 512 MB of memory, the limits set in `docker-compose.yml`. A text search over a long window takes seconds. When it takes too long, the page shows what it has found and how far back it got, and you can go on from there.
+- The container has no health check because its image has no tools to run one. The Logs page says when it can't be reached.
+- VictoriaLogs data is not in Nexora's backups. Back up its volume (`homelab-os_victorialogs-data`) with the container stopped if you need it.
+- The container has no login and publishes no port. Don't publish 9428. To use a server of your own, leave `COMPOSE_PROFILES` unset, point `VICTORIALOGS_URL` at it, and set `VICTORIALOGS_USERNAME` and `VICTORIALOGS_PASSWORD` if it asks for a login.
 
 ## Backups
 
@@ -216,6 +252,7 @@ docker compose up -d --wait
 - **Agent 401/404:** 401 means missing/revoked key; 404 often means a missing `/api` suffix or wrong port. Do not use a key prefix. Check host clock and logs.
 - **Agent shows "API key" instead of "mTLS":** the host can't reach the listener. Check `AGENT_TLS_BIND_ADDRESS`, the firewall for TCP/4443, and `nexora-agent diagnose` on the host. A `403 mtls_required` in the agent log means Require mTLS is on and the certificate path is failing.
 - **Enrollment errors:** `enrollment_clock_skew` means the host clock is more than 5 minutes off (enable NTP). `enrollment_token_expired` covers expired, revoked and used-up tokens: create a new one. `host_already_enrolled` means an agent with that host id exists: delete it first, or re-enroll with `nexora-agent enroll --force` after deleting.
+- **A host sends no logs:** open the host list on the Logs page. "May not read the journal" and "may not use the container socket" go away after running the installer again with `--logs` or `--docker`. A host that isn't listed has `LOG_SHIPPING=off` or an agent older than v3.
 - **Readiness or disk failure:** `docker compose logs --tail=100 backend frontend`; do not paste logs containing secrets publicly. Check disk space, volume ownership and `/api/diagnostics` after authenticating.
 - **Forgotten administrator:** stop the backend and run `docker compose run --rm --no-deps backend node dist/cli/dashboardctl.js reset-admin`. Save its one-time output securely; restart. Other CLI commands include `status`, `verify-db`, `recovery`, `repair-db`, and `emergency-unlock`.
 - **Encryption keys:** never change an existing environment key directly. Environment-key rotation is intentionally refused rather than silently damaging stored secrets; retain it during this rename. Offline file-key rotation (`rotate-secrets`) creates a pre-rotation database backup and keeps `secrets.key.previous`/`secrets.key.next` for interrupted-operation recovery. Stop the backend first, preserve the old DB/key, and after interruption restore that pair rather than guessing which key belongs to which database.

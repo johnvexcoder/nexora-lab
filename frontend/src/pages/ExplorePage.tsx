@@ -1,12 +1,13 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowDown, ArrowUp, CalendarRange, ChartLine, Check, TriangleAlert, ZoomOut } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChartLine, Check, ScrollText, TriangleAlert, ZoomOut } from 'lucide-react';
 import { ExplorerChart, type PlottedHost } from '@/components/charts/ExplorerChart';
+import { CustomWindow, TOOLBAR_BUTTON } from '@/components/mission/CustomWindow';
 import { PageHeader, Panel } from '@/components/mission/Panel';
 import { ApiError } from '@/api/client';
 import { EmptyState, ErrorState, ForbiddenState } from '@/components/ui/StateViews';
 import { Skeleton } from '@/components/ui/Status';
-import { Popover, PopoverContent, PopoverTrigger, Segmented } from '@/components/ui/primitives';
+import { Segmented } from '@/components/ui/primitives';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useAvailableRanges, useMetricsCatalog, useMetricsQuery } from '@/hooks/useMetrics';
 import {
@@ -25,6 +26,8 @@ import {
   toggleSlot,
   type Slots,
 } from '@/lib/explorer';
+import { fieldFilter } from '@/lib/logQuery';
+import { logsPath } from '@/lib/logs';
 import { cn } from '@/lib/utils';
 import { TIME_RANGES, useTimeRange } from '@/store/timeRange';
 import type { HistoryMetric, HistoryRange, MetricsCatalog, MetricSeries } from '@/types';
@@ -100,7 +103,15 @@ export default function ExplorePage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader title="Metrics">
+      <PageHeader
+        title="Metrics"
+        actions={
+          <Link to={logsPath(plotted.length > 0 ? fieldFilter('host', ...plotted.map((h) => h.name)) : '', custom ?? { range })} className={TOOLBAR_BUTTON}>
+            <ScrollText className="size-3.5" aria-hidden="true" />
+            Logs of this window
+          </Link>
+        }
+      >
         <StoreLine catalog={catalog} />
       </PageHeader>
 
@@ -125,7 +136,7 @@ export default function ExplorePage() {
           />
           <CustomWindow key={question} active={custom !== null} canDrag={canDrag} from={custom?.from ?? data?.from} to={custom?.to ?? data?.to} onApply={(from, to) => update({ from: String(from), to: String(to) }, false)} />
           {custom && (
-            <button type="button" onClick={() => update({ from: null, to: null })} className={BUTTON}>
+            <button type="button" onClick={() => update({ from: null, to: null })} className={TOOLBAR_BUTTON}>
               <ZoomOut className="size-3.5" aria-hidden="true" />
               Back to {range}
             </button>
@@ -141,7 +152,7 @@ export default function ExplorePage() {
               { value: 'max', label: 'Peak', title: 'Highest sample behind each point' },
             ]}
           />
-          <button type="button" aria-pressed={compare} onClick={() => update({ compare: compare ? null : '1' })} className={cn(BUTTON, compare && 'bg-surface-active text-text-primary')}>
+          <button type="button" aria-pressed={compare} onClick={() => update({ compare: compare ? null : '1' })} className={cn(TOOLBAR_BUTTON, compare && 'bg-surface-active text-text-primary')}>
             {compare && <Check className="size-3.5" aria-hidden="true" />}
             Compare to before
           </button>
@@ -253,9 +264,6 @@ export default function ExplorePage() {
   );
 }
 
-const BUTTON =
-  'flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-surface-border px-2.5 text-xs font-medium text-text-muted transition-colors hover:bg-surface-hover hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent';
-
 function LineKey({ slot }: { slot: number }) {
   return <span className="h-0.5 w-4 shrink-0 rounded-full" style={{ background: `rgb(var(--series-${slot + 1}))` }} aria-hidden="true" />;
 }
@@ -276,67 +284,6 @@ function StoreLine({ catalog }: { catalog: MetricsCatalog | undefined }) {
       Kept in VictoriaMetrics for {store.retentionDays} days
       {!store.healthy && <span className="text-warn"> · not reachable right now, {store.pendingRows.toLocaleString()} samples waiting</span>}
     </>
-  );
-}
-
-/** Value for a `datetime-local` input, in the viewer's time zone. */
-function toLocalInput(ts: number | undefined): string {
-  if (ts === undefined) return '';
-  return new Date(ts - new Date(ts).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-}
-
-function CustomWindow({ active, canDrag, from, to, onApply }: { active: boolean; canDrag: boolean; from?: number; to?: number; onApply: (from: number, to: number) => void }) {
-  const [open, setOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const form = new FormData(e.currentTarget);
-    const start = new Date(String(form.get('from'))).getTime();
-    const end = Math.min(new Date(String(form.get('to'))).getTime(), Date.now());
-    if (!Number.isFinite(start) || !Number.isFinite(end)) return setError('Fill in both times.');
-    if (end - start < 60_000) return setError('The end must be at least a minute after the start.');
-    setOpen(false);
-    onApply(start, end);
-  }
-
-  const field = 'input-focus h-8 w-full rounded-lg border border-surface-border bg-surface-input px-2 text-[13px] text-text-primary';
-  return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        setError(null);
-      }}
-    >
-      <PopoverTrigger asChild>
-        <button type="button" className={cn(BUTTON, active && 'bg-surface-active text-text-primary')}>
-          <CalendarRange className="size-3.5" aria-hidden="true" />
-          Custom
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-64 p-3">
-        <form onSubmit={submit} className="flex flex-col gap-3">
-          <label className="flex flex-col gap-1 text-xs text-text-muted">
-            From
-            <input type="datetime-local" name="from" defaultValue={toLocalInput(from)} className={field} />
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-text-muted">
-            To
-            <input type="datetime-local" name="to" defaultValue={toLocalInput(to)} className={field} />
-          </label>
-          {error && (
-            <p role="alert" className="text-xs text-crit">
-              {error}
-            </p>
-          )}
-          <button type="submit" className="h-8 rounded-lg bg-accent px-3 text-xs font-medium text-on-accent hover:bg-accent-hover">
-            Show this window
-          </button>
-          {canDrag && <p className="text-[11px] text-text-muted">You can also drag across the chart.</p>}
-        </form>
-      </PopoverContent>
-    </Popover>
   );
 }
 

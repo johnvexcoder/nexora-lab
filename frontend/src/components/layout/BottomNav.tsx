@@ -4,6 +4,9 @@ import { NAV_ITEMS } from '@/lib/navigation';
 import { cn } from '@/lib/utils';
 import { useNotificationStore } from '@/store/notifications';
 
+// Seven fit a phone. Settings is also in the account menu, so it gives way.
+const ITEMS = NAV_ITEMS.filter((item) => item.to !== '/settings');
+
 export function BottomNav() {
   const isMobile = useMediaQuery('(max-width: 1023px)');
   const unread = useNotificationStore((s) => s.unread);
@@ -15,7 +18,7 @@ export function BottomNav() {
       aria-label="Navigation"
       className="fixed inset-x-0 bottom-0 z-40 flex border-t border-surface-border bg-base-soft/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
     >
-      {NAV_ITEMS.map((item) => {
+      {ITEMS.map((item) => {
         const Icon = item.icon;
         return (
           <NavLink key={item.to} to={item.to} end={item.end} className="min-w-0 flex-1" aria-label={item.label}>

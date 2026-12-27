@@ -12,6 +12,7 @@ import { getAgentCa, issueAgentCertificate, mtlsAdvert, parseAgentPublicKey } fr
 import { enroll } from '../services/agentEnrollment';
 import { dispatchNotification } from '../services/notificationBus';
 import type { Notification } from '../types';
+import { ingestLogs } from '../logs/ingest';
 
 function generateApiKey(): { plain: string; prefix: string; hash: string } {
   const plain = `hl_${randomBytes(32)}`;
@@ -736,6 +737,12 @@ export function createAgentIngestRouter(): Router {
       return;
     }
     const result = ingestEvents(agent, unwrapped.payload);
+    res.status(result.status).json(result.body);
+  });
+
+  // ── Log lines (batched; the raw body, never an envelope) ──
+  router.post('/logs', requireAgentAuth, (req: Request, res: Response) => {
+    const result = ingestLogs((req as AgentRequest).agent!, req.body);
     res.status(result.status).json(result.body);
   });
 

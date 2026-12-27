@@ -4,6 +4,8 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** A sentence for people, where the API has one. */
+    readonly detail?: string,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -30,8 +32,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     let message = `Request failed: ${res.status} ${res.statusText}`;
+    let detail: string | undefined;
     try {
-      const data = (await res.json()) as { error?: string; details?: string; retryAfter?: number };
+      const data = (await res.json()) as { error?: string; message?: string; details?: string; retryAfter?: number };
+      detail = data.message;
       if (data.error) {
         message = data.error;
         if (data.retryAfter !== undefined) message += ` (retry in ${data.retryAfter}s)`;
@@ -39,7 +43,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       /* non-JSON error body */
     }
-    throw new ApiError(message, res.status);
+    throw new ApiError(message, res.status, detail);
   }
 
   return res.json() as Promise<T>;

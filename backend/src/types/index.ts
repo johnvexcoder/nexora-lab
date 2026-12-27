@@ -152,6 +152,8 @@ export interface ServerRuntime {
   containers?: Array<{ id: string; name: string; running: boolean; image: string; ports?: string[] }>;
   /** Selected System Tags (max 3) with per-host installed/running state */
   tags?: SystemTagState[];
+  /** Host id of the agent behind this server; unlike `spec.id` it never changes. */
+  agentHostId?: string;
 }
 
 export interface Notification {

@@ -38,6 +38,12 @@ services:
       - VICTORIAMETRICS_PASSWORD=${VICTORIAMETRICS_PASSWORD:-}
       - METRICS_RETENTION_DAYS=${METRICS_RETENTION_DAYS:-365}
       - METRICS_EXPORT_TOKEN=${METRICS_EXPORT_TOKEN:-}
+      - LOG_HISTORY_DAYS=${LOG_HISTORY_DAYS:-7}
+      - LOG_HISTORY_MAX_MB=${LOG_HISTORY_MAX_MB:-1024}
+      - VICTORIALOGS_URL=${VICTORIALOGS_URL:-}
+      - VICTORIALOGS_USERNAME=${VICTORIALOGS_USERNAME:-}
+      - VICTORIALOGS_PASSWORD=${VICTORIALOGS_PASSWORD:-}
+      - LOGS_RETENTION_DAYS=${LOGS_RETENTION_DAYS:-90}
     volumes:
       - homelab-data:/data
     expose:
@@ -131,8 +137,36 @@ services:
       retries: 3
       start_period: 10s
 
+  # Optional long-term log store. Starts only with COMPOSE_PROFILES=logs (see
+  # "Logs" in PRODUCTION.md). No login of its own either, so never published.
+  victorialogs:
+    image: docker.io/victoriametrics/victoria-logs:v1.57.0
+    container_name: nexora-victorialogs
+    profiles: ["logs"]
+    restart: unless-stopped
+    command:
+      - -storageDataPath=/storage
+      - -retentionPeriod=${LOGS_RETENTION_DAYS:-90}d
+      - -httpListenAddr=:9428
+    volumes:
+      - victorialogs-data:/storage
+    expose:
+      - "9428"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+    # No healthcheck: the image holds nothing but the server, so there is no
+    # command to run one with. The Logs page says when it can't be reached.
+
 volumes:
   homelab-data:
     name: ${NEXORA_DATA_VOLUME:-homelab-os_homelab-data}
   victoria-data:
     name: ${NEXORA_METRICS_VOLUME:-homelab-os_victoria-data}
+  victorialogs-data:
+    name: ${NEXORA_LOGS_VOLUME:-homelab-os_victorialogs-data}

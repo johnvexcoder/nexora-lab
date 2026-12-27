@@ -43,6 +43,19 @@ export const config = {
     /** Must match the server's -retentionPeriod; decides which ranges the UI offers. */
     retentionDays: int(process.env.METRICS_RETENTION_DAYS, 365),
   },
+  /** Collected logs. SQLite keeps the recent ones, within both limits. */
+  logs: {
+    historyDays: int(process.env.LOG_HISTORY_DAYS, 7),
+    maxMb: int(process.env.LOG_HISTORY_MAX_MB, 1024),
+  },
+  /** Optional long-term log store for what SQLite no longer holds. */
+  victoriaLogs: {
+    url: (process.env.VICTORIALOGS_URL ?? '').trim().replace(/\/+$/, ''),
+    username: process.env.VICTORIALOGS_USERNAME ?? '',
+    password: process.env.VICTORIALOGS_PASSWORD ?? '',
+    /** Must match the server's -retentionPeriod. */
+    retentionDays: int(process.env.LOGS_RETENTION_DAYS, 90),
+  },
   /** Bearer token that enables the Prometheus /metrics endpoint. Empty = off. */
   metricsExportToken: (process.env.METRICS_EXPORT_TOKEN ?? '').trim(),
   proxmox: {
@@ -93,14 +106,16 @@ export function validateProductionConfig(): void {
     } catch { ok = false; }
     if (!ok) errors.push('AGENT_TLS_PUBLIC_URL must be an https://host[:port] origin without a path');
   }
-  if (config.victoriaMetrics.url) {
+  for (const [name, url] of [['VICTORIAMETRICS', config.victoriaMetrics.url], ['VICTORIALOGS', config.victoriaLogs.url]]) {
+    if (!url) continue;
     let ok = false;
     try {
-      const u = new URL(config.victoriaMetrics.url);
+      const u = new URL(url);
       ok = (u.protocol === 'http:' || u.protocol === 'https:') && !u.search && !u.hash && !u.username && !u.password;
     } catch { ok = false; }
-    if (!ok) errors.push('VICTORIAMETRICS_URL must be an http(s) URL without credentials; use VICTORIAMETRICS_USERNAME and VICTORIAMETRICS_PASSWORD');
+    if (!ok) errors.push(`${name}_URL must be an http(s) URL without credentials; use ${name}_USERNAME and ${name}_PASSWORD`);
   }
+  if (config.logs.maxMb < 16) errors.push('LOG_HISTORY_MAX_MB must be at least 16');
   if (config.metricsExportToken && config.metricsExportToken.length < 24) errors.push('METRICS_EXPORT_TOKEN must contain at least 24 characters');
   if (config.demoResetAdmin && config.deploymentProfile !== 'development') {
     errors.push('DEMO_RESET_ADMIN is only allowed with DEPLOYMENT_PROFILE=development');

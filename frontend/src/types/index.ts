@@ -282,6 +282,84 @@ export interface MetricsQueryResult {
   previous: { from: number; to: number; series: MetricSeries[] } | null;
 }
 
+export type LogLevel = 'critical' | 'error' | 'warning' | 'info' | 'debug';
+
+export interface LogLine {
+  /** Microseconds since the epoch; unique, and the cursor for paging. */
+  id: number;
+  ts: number;
+  stream: number;
+  level: LogLevel;
+  message: string;
+  /** `id` is null for a host that left the fleet. */
+  host: { id: string | null; name: string };
+  source: string;
+  unit: string;
+  container: string;
+}
+
+export interface LogSearchPage {
+  from: number;
+  to: number;
+  lines: LogLine[];
+  /** Cursor for older lines; null at the start of the window. */
+  next: number | null;
+  /** False when the search ran out of time rather than out of lines. */
+  complete: boolean;
+  reached: number;
+  degraded: boolean;
+}
+
+export interface LogFacetValue {
+  value: string;
+  count: number;
+}
+
+export type LogFacet = 'host' | 'unit' | 'container' | 'level';
+
+export interface LogStats {
+  from: number;
+  to: number;
+  stepMs: number;
+  total: number;
+  levels: LogLevel[];
+  /** Per bucket, one count per level in the order of `levels`. */
+  buckets: number[][];
+  facets: Record<LogFacet, LogFacetValue[]>;
+  reached: number;
+  complete: boolean;
+  degraded: boolean;
+}
+
+/** What an agent says about a log source on its host. */
+export type LogSourceState = 'off' | 'ok' | 'denied' | 'unavailable' | 'error';
+
+export interface LogOverview {
+  retentionDays: number;
+  ranges: HistoryRange[];
+  store: {
+    kind: 'local' | 'victorialogs';
+    healthy: boolean;
+    pendingLines: number;
+    localDays: number;
+    maxMb: number;
+    lines: number;
+    bytes: number;
+    oldest: number | null;
+    /** Units and containers with lines in either store. */
+    sources: number;
+  };
+  hosts: Array<{ id: string | null; name: string; status: Record<string, LogSourceState>; seenAt: number }>;
+}
+
+export interface SavedLogQuery {
+  id: string;
+  name: string;
+  query: string;
+  createdBy: string;
+  createdAt: number;
+}
+
 export interface BootStats {
   historySeeded: boolean;
   historyPoints: number;

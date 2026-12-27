@@ -31,7 +31,7 @@ interface EnrollmentToken {
   status: 'active' | 'expired' | 'used' | 'revoked';
 }
 
-const GET_SH = 'https://github.com/johnvexcoder/nexora-agent/releases/latest/download/get.sh';
+export const GET_SH = 'https://github.com/johnvexcoder/nexora-agent/releases/latest/download/get.sh';
 
 const TTL_OPTIONS = [
   { minutes: 15, label: '15 minutes' },
@@ -280,7 +280,8 @@ function TokenReveal({ created, onClose }: { created: { token: string; label: st
   const apiUrl = dashboardApiUrl();
   const insecure = isPlainHttpLan(apiUrl);
   const flag = insecure ? ' --allow-insecure-http' : '';
-  const install = `curl -fsSL ${GET_SH} \\\n  | sudo NEXORA_ENROLL_TOKEN=${created.token} sh -s -- --dashboard-url ${apiUrl}${flag}`;
+  const [logs, setLogs] = useState(false);
+  const install = `curl -fsSL ${GET_SH} \\\n  | sudo NEXORA_ENROLL_TOKEN=${created.token} sh -s -- --dashboard-url ${apiUrl}${flag}${logs ? ' --logs' : ''}`;
   const manual = `echo '${created.token}' | sudo nexora-agent enroll --url ${apiUrl} --token-file -${flag}\nsudo systemctl restart nexora-agent`;
   const [tab, setTab] = useState<'install' | 'manual' | 'token'>('install');
 
@@ -313,6 +314,18 @@ function TokenReveal({ created, onClose }: { created: { token: string; label: st
       <div className="mt-2">
         <CopyBlock text={tab === 'install' ? install : tab === 'manual' ? manual : created.token} />
       </div>
+      {tab === 'install' && (
+        <label className="mt-2 flex cursor-pointer items-start gap-2 text-xs text-text-secondary">
+          <input type="checkbox" checked={logs} onChange={(e) => setLogs(e.target.checked)} className="mt-0.5 accent-accent" />
+          <span>
+            Send its logs
+            <span className="block text-[11px] text-text-muted">
+              The system journal, searchable on the Logs page. Logs can contain personal data and secrets. For container logs
+              also add <code>--docker</code>, which gives the agent root-equivalent access to Docker.
+            </span>
+          </span>
+        </label>
+      )}
       {insecure && (
         <p className="mt-2 flex items-start gap-1.5 text-[11px] text-warn">
           <Info className="mt-px h-3.5 w-3.5 shrink-0" />

@@ -20,6 +20,7 @@ A self-hosted infrastructure operations dashboard for a homelab: live host metri
 - React dashboard with real-time WebSocket updates, history charts, alerts and topology.
 - Metrics explorer: compare hosts over any window, against the period before, with averages or peaks.
 - 30 days of history built in, years with the optional VictoriaMetrics container, and a Prometheus `/metrics` export. See [Long-term metrics](PRODUCTION.md#long-term-metrics).
+- Logs from every host in one place: search the system journal and containers, filter by host, unit, container or level, follow them live, and jump from a line to the metrics at that moment. Off until you turn it on per host. See [Logs](PRODUCTION.md#logs).
 - Agent telemetry, plus optional direct Proxmox API integration.
 - Local administrator bootstrap, role-based permissions, sessions, TOTP and recovery tools.
 - SQLite persistence, online database backups, configuration snapshots, and offline recovery CLI.
@@ -36,7 +37,7 @@ The two repositories communicate over one versioned HTTP contract:
 
 Relationship and compatibility:
 
-- **Outbound-only.** The Agent never opens inbound ports. It authenticates to this Core with an `X-Agent-Key` header (a `hl_…` key stored only as a SHA-256 hash) and calls exactly three endpoints under `/api/agent/`: `register`, `report`, `events`.
+- **Outbound-only.** The Agent never opens inbound ports. It authenticates to this Core with an `X-Agent-Key` header (a `hl_…` key stored only as a SHA-256 hash) and sends its data to `register`, `report` and `events` under `/api/agent/`, plus `logs` on hosts where log shipping is on.
 - **Versioned, backward-compatible protocol.** v0 is the implicit default format the Agent ships with; an opt-in v1 envelope is signalled by the `X-Protocol-Version` header and unwrapped by this Core's adapter, routing through the same handlers. This Core accepts both during migration and logs a one-time deprecation warning for v0 messages. The contract lives in the Nexora workspace at `docs/CORE-AGENT-PROTOCOL.md` and in the Agent's `docs/PROTOCOL.md`.
 - **Capability-based.** The Agent advertises only the capabilities a host actually supports; this Core merges agent deltas with optional direct Proxmox data into a unified model the frontend consumes, without knowing plugin internals.
 

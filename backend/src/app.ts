@@ -4,6 +4,7 @@ import { createRouter, type ApiContext } from './routes';
 import { createAuthRouter } from './auth/routes';
 import { createAdminRouter } from './admin/routes';
 import { createAgentRouter } from './routes/agent';
+import { createLogsRouter } from './routes/logs';
 import { createMetricsRouter, createPrometheusHandler } from './routes/metrics';
 import { securityHeaders } from './security/headers';
 import { mutationGuard } from './security/middleware';
@@ -44,13 +45,17 @@ export function createApp(ctx: ApiContext): Express {
     res.setHeader('X-Request-Id', requestId);
     const startedAt = Date.now();
     res.on('finish', () => {
+      // The agent on this host ships this very output: a line per log batch
+      // would make the next batch
+      const path = req.originalUrl.split('?')[0];
+      if (path === '/api/agent/logs' && res.statusCode < 400) return;
       console.log(JSON.stringify({
         ts: new Date().toISOString(),
         level: 'info',
         service: 'nexora-backend',
         requestId,
         method: req.method,
-        path: req.originalUrl.split('?')[0],
+        path,
         status: res.statusCode,
         durationMs: Date.now() - startedAt,
       }));
@@ -80,6 +85,7 @@ export function createApp(ctx: ApiContext): Express {
   app.use('/api/admin', createAdminRouter());
   app.use('/api/agent', createAgentRouter());
   app.use('/api/metrics', createMetricsRouter(ctx.metrics));
+  app.use('/api/logs', createLogsRouter(ctx.metrics));
   app.use('/api', createRouter(ctx));
 
   // SPA-ish friendly 404 for unknown API routes.

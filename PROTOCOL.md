@@ -20,6 +20,7 @@ They are served in two places:
 | POST | `/report` | certificate or `X-Agent-Key` | Telemetry (full report on first boot, deltas after) |
 | POST | `/register` | certificate or `X-Agent-Key` | Host identity + capabilities |
 | POST | `/events` | certificate or `X-Agent-Key` | Batched state-change events |
+| POST | `/logs` | certificate or `X-Agent-Key` | Batch of log lines, from hosts with log shipping on |
 | POST | `/cert/renew` | certificate or `X-Agent-Key` | Certify a new agent key (renewal, rotation, or a key-only agent's first certificate) |
 | GET (upgrade) | `/stream` | certificate or `X-Agent-Key` | Persistent WebSocket, subprotocol `nexora.agent.v1` |
 
@@ -116,12 +117,12 @@ WebSocket, subprotocol `nexora.agent.v1` (required; 400 without it), JSON text f
 |-----------|---------|---------|
 | Core → agent | `{"type":"welcome","agentId","heartbeatMs","auth"}` | Sent on connect |
 | Core → agent | `{"type":"ping","ts"}` / agent → `{"type":"pong","ts"}` | Every 20 s; the Core closes an idle stream after 65 s |
-| agent → Core | `{"type":"report"\|"events","id","payload"}` | Same body as the HTTP endpoint |
+| agent → Core | `{"type":"report"\|"events"\|"logs","id","payload"}` | Same body as the HTTP endpoint |
 | Core → agent | `{"type":"ack","id","status","body"}` | HTTP-equivalent status and body |
 | Core → agent | `{"type":"collect"}` | Report now |
 | Core → agent | `{"type":"rotate"}` | Renew the certificate |
 
-One stream per agent: a new one replaces the old (close 4000). Deleting the agent, rotating its key or requiring mTLS re-checks the credential and closes with 4001 if it no longer holds; each report and events message is re-checked too. Rate limit: 100 messages per 10 s.
+One stream per agent: a new one replaces the old (close 4000). Deleting the agent, rotating its key or requiring mTLS re-checks the credential and closes with 4001 if it no longer holds; each report, events and logs message is re-checked too. Rate limit: 100 messages per 10 s.
 
 | Close | Meaning |
 |-------|---------|
@@ -146,6 +147,27 @@ Zod-validated (`AgentRegistrationSchema`, `.strict()`). Persists identity fields
 ## Ingestion behavior (`POST /events`)
 
 Zod-validated (`AgentEventsSchema`, `.strict()`). Verifies `body.hostId === agent.host_id` (else `403 agent_identity_mismatch`). Dedupes by composite key `{agent_id}:{event.id}` via `INSERT OR IGNORE` inside a transaction. Responds `{ ok: true, accepted: N }`.
+
+## Ingestion behavior (`POST /logs`)
+
+```json
+{
+  "hostId": "agent-0123456789ab",
+  "streams": [
+    { "source": "journal", "unit": "ssh" },
+    { "source": "container", "container": "web", "image": "nginx:1.29", "project": "shop", "service": "web" }
+  ],
+  "entries": [[0, 1798300000123456, 6, "Accepted publickey for lab"], [1, 1798300000200000, 3, "upstream timed out"]],
+  "status": { "journal": "ok", "containers": "ok" }
+}
+```
+
+- An entry is `[index into streams, Unix time in microseconds, syslog severity 0-7, message]`. At most 1000 entries and 1000 streams.
+- `status` says how each source is doing: `ok`, `off`, `denied` (no permission), `unavailable` (no journal or engine) or `error`. A batch may carry only a status.
+- Answers `{ ok, accepted, duplicates, expired }`. Batches may be repeated: lines already stored are skipped. Lines older than the retention are dropped.
+- `hostId` must be the agent's own, else `403 agent_identity_mismatch`. A batch the Core can't read gets `422`, and the agent skips it. Agents take `400`, `404` and other schema errors to mean a Core without log support and ask again later, so a batch that is valid JSON never gets `400`.
+
+Code: `backend/src/logs/ingest.ts`. The lines go to `logs.db`, never to `homelab.db`.
 
 ## Offline detection
 

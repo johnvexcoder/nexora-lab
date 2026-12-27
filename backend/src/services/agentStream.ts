@@ -12,11 +12,12 @@
  *                 {type:'ack', id, status, body}
  *   agent → Core  {type:'report', id, payload}   payload = the v0 report body
  *                 {type:'events', id, payload}   payload = the v0 events body
+ *                 {type:'logs', id, payload}     payload = see logs/ingest.ts
  *                 {type:'pong', ts}
  *
  * Unknown types are acknowledged with status 400 and otherwise ignored, so
- * either side can add message types without breaking the other. Reports and
- * events go through the same ingestion code as HTTP; before each one the
+ * either side can add message types without breaking the other. Reports,
+ * events and logs go through the same ingestion code as HTTP; before each one the
  * credential the stream authenticated with is checked again, so revoking a
  * key or certificate closes an open stream at its next message.
  */
@@ -24,6 +25,7 @@ import { STATUS_CODES, type IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket, type RawData } from 'ws';
 import { authenticateAgent, credentialStillValid, ingestEvents, ingestReport, type AgentAuth } from '../routes/agent';
+import { ingestLogs } from '../logs/ingest';
 import { sha256 } from '../security/crypto';
 
 export const STREAM_PATH = '/api/agent/stream';
@@ -155,7 +157,7 @@ export class AgentStreamHub {
     const id = typeof msg.id === 'string' ? msg.id.slice(0, 64) : undefined;
 
     if (msg.type === 'pong') return;
-    if (msg.type !== 'report' && msg.type !== 'events') {
+    if (msg.type !== 'report' && msg.type !== 'events' && msg.type !== 'logs') {
       if (id) this.send(conn, { type: 'ack', id, status: 400, body: { error: 'unknown_type' } });
       return;
     }
@@ -171,7 +173,9 @@ export class AgentStreamHub {
       const result =
         msg.type === 'report'
           ? ingestReport(agent, msg.payload, conn.req, { auth: conn.method, transport: 'stream' })
-          : ingestEvents(agent, msg.payload);
+          : msg.type === 'logs'
+            ? ingestLogs(agent, msg.payload)
+            : ingestEvents(agent, msg.payload);
       status = result.status;
       body = result.body;
     } catch (err) {

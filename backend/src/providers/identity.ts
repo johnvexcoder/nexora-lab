@@ -352,6 +352,8 @@ function enrichServerWithAgent(
 ): void {
   const containers = safeJson<{ id: string; name: string; running: boolean; image: string; ports?: string[] }[]>(agent.containers_json, []);
 
+  server.agentHostId = agent.host_id;
+
   // ── Spec metadata (agent is more accurate for identity) ──
   if (agent.os) server.spec.os = agent.os;
   if (agent.cpu_cores) server.spec.cpuCores = agent.cpu_cores;
@@ -540,6 +542,7 @@ export function buildAgentRuntime(agent: AgentRow, agentIsStale: boolean, parent
     },
     containers: agentIsStale ? containers.map(c => ({ ...c, running: false })) : containers,
     tags: resolveSystemTags(safeJson<SystemTagReport>(agent.tags_json, {})),
+    agentHostId: agent.host_id,
   };
 }
 

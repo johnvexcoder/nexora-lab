@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { createApp } from './app';
 import { Simulator } from './services/simulator';
 import { seedDemoHistory } from './services/demoHistory';
+import { emitDemoLogs, seedDemoLogs } from './services/demoLogs';
 import { MockMetricsProvider } from './providers/mockMetricsProvider';
 import { ProxmoxMetricsProvider } from './providers/proxmoxMetricsProvider';
 import { DockerMetricsProvider } from './providers/dockerMetricsProvider';
@@ -16,6 +17,8 @@ import { config, validateProductionConfig } from './config';
 import { getDb, insertMetrics } from './db/database';
 import { purgeSimulatedMetrics } from './metrics/sqliteStore';
 import { startMetricsHistory } from './metrics/history';
+import { startLogStore } from './logs/service';
+import { purgeSimulatedLogs } from './logs/store';
 import { bootstrapSecurity } from './security/boot';
 import { startBackupScheduler } from './services/backupScheduler';
 import { notifyDispatcher } from './services/notifyDispatch';
@@ -55,13 +58,19 @@ async function bootstrap(): Promise<void> {
     const seeded = seedDemoHistory();
     if (seeded > 0) console.log(`[nexora] seeded ${seeded} demo history points`);
 
+    const lines = seedDemoLogs();
+    if (lines > 0) console.log(`[nexora] seeded ${lines} demo log lines`);
+
     const simulator = new Simulator();
+    simulator.onTick((snapshots) => emitDemoLogs(snapshots));
     simulator.start();
     metrics = new MockMetricsProvider(simulator.engine);
     broadcaster = simulator;
   } else {
     const purged = purgeSimulatedMetrics();
     if (purged > 0) console.log(`[nexora] removed ${purged} simulated history points left over from demo mode`);
+    const purgedLines = purgeSimulatedLogs();
+    if (purgedLines > 0) console.log(`[nexora] removed ${purgedLines} simulated log lines left over from demo mode`);
 
     const liveProviders: (MetricsProvider & TelemetryBroadcaster)[] = [];
 
@@ -165,6 +174,7 @@ async function bootstrap(): Promise<void> {
   );
 
   startMetricsHistory();
+  startLogStore();
   startBackupScheduler();
   startSslChecker();
   startUptimeKumaMonitor();

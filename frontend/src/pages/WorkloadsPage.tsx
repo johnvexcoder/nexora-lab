@@ -268,21 +268,18 @@ export default function WorkloadsPage() {
                   <tr
                     key={w.key}
                     onClick={(e) => {
-                      if (!w.href || (e.target as HTMLElement).closest('a,button')) return;
+                      if ((e.target as HTMLElement).closest('a,button')) return;
                       navigate(w.href);
                     }}
-                    className={cn('h-11 border-b border-surface-border/70 transition-colors last:border-b-0', w.href && 'cursor-pointer hover:bg-surface-hover/60')}
+                    title={w.kind === 'container' ? `Logs of ${w.name}` : undefined}
+                    className="h-11 cursor-pointer border-b border-surface-border/70 transition-colors last:border-b-0 hover:bg-surface-hover/60"
                   >
                     <td className="truncate px-3 pl-4">
                       <span className="flex min-w-0 items-center gap-2.5">
                         <WorkloadIcon w={w} />
-                        {w.href ? (
-                          <Link to={w.href} className="truncate text-[13px] font-medium text-text-primary decoration-text-faint underline-offset-2 hover:underline">
-                            {w.name}
-                          </Link>
-                        ) : (
-                          <span className="truncate text-[13px] font-medium text-text-primary">{w.name}</span>
-                        )}
+                        <Link to={w.href} className="truncate text-[13px] font-medium text-text-primary decoration-text-faint underline-offset-2 hover:underline">
+                          {w.name}
+                        </Link>
                       </span>
                     </td>
                     <td className="px-3 text-xs text-text-secondary">{KIND_LABEL[w.kind]}</td>
@@ -331,7 +328,11 @@ export default function WorkloadsPage() {
                   <State running={w.running} />
                 </div>
               );
-              return <li key={w.key}>{w.href ? <Link to={w.href}>{body}</Link> : body}</li>;
+              return (
+                <li key={w.key}>
+                  <Link to={w.href}>{body}</Link>
+                </li>
+              );
             })}
             {visible.length === 0 && <li className="px-4 py-10 text-center text-sm text-text-muted">No workloads match these filters.</li>}
           </ul>

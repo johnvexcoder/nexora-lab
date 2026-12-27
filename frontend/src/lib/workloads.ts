@@ -4,6 +4,7 @@
  */
 import { distroLabel, type Distro } from '@/lib/distro';
 import type { HostRow } from '@/lib/fleetModel';
+import { containerLogsPath } from '@/lib/logs';
 
 export type WorkloadKind = 'vm' | 'lxc' | 'container';
 
@@ -24,8 +25,8 @@ export interface WorkloadRow {
   /** OS label for guests, image for containers. */
   detail: string;
   distro: Distro | null;
-  /** Detail page for guests; containers have none yet. */
-  href: string | null;
+  /** Where a click leads: a guest's page, a container's logs. */
+  href: string;
   cpu: number | null;
   ramPct: number | null;
   address: string | null;
@@ -75,7 +76,7 @@ export function buildWorkloads(rows: HostRow[], profiles: DockerProfileLike[]): 
       hostName: host?.name ?? p.hostName,
       detail: c.image,
       distro: null,
-      href: null,
+      href: containerLogsPath(host?.hostname || p.hostName, c.name),
       cpu: null,
       ramPct: null,
       address: c.ports?.length ? c.ports.join(', ') : null,

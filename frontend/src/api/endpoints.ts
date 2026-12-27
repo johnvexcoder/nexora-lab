@@ -20,12 +20,17 @@ import type {
   GlobalHealth,
   HistoryPoint,
   HistoryRange,
+  LogLine,
+  LogOverview,
+  LogSearchPage,
+  LogStats,
   MetricsCatalog,
   MetricsQueryResult,
   NetworkTopology,
   Notification,
   QuickAction,
   QuickStat,
+  SavedLogQuery,
   SearchResults,
   ServerRuntime,
   StatsHistoryPoint,
@@ -70,6 +75,16 @@ export const endpoints = {
   metrics: {
     catalog: () => api.get<MetricsCatalog>('/metrics/catalog'),
     query: (params: URLSearchParams) => api.get<MetricsQueryResult>(`/metrics/query?${params}`),
+  },
+
+  logs: {
+    overview: () => api.get<LogOverview>('/logs/overview'),
+    search: (params: URLSearchParams) => api.get<LogSearchPage>(`/logs/search?${params}`),
+    stats: (params: URLSearchParams) => api.get<LogStats>(`/logs/stats?${params}`),
+    context: (params: URLSearchParams) => api.get<{ lines: LogLine[]; degraded: boolean }>(`/logs/context?${params}`),
+    saved: () => api.get<{ queries: SavedLogQuery[] }>('/logs/saved'),
+    save: (name: string, query: string) => api.post<SavedLogQuery>('/logs/saved', { name, query }),
+    removeSaved: (id: string) => api.delete<{ ok: true }>(`/logs/saved/${encodeURIComponent(id)}`),
   },
 
   notifications: {
