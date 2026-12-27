@@ -6,7 +6,7 @@ Target: a single Linux host with Docker Engine and Compose v2 (`docker compose`)
 
 Install Git, OpenSSL, curl, Docker Engine and its Compose plugin using your distribution/provider instructions. Verify `docker version`, `docker compose version`, available disk and clock synchronization. Access to Docker is effectively administrator access to the host. Native Node is not needed for Compose builds. Builds require access to the npm and container registries.
 
-This candidate has **not** passed the full clean-host release gate. Use [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) before promoting a tag. There are no assumed prepublished Nexora Lab container images.
+This candidate has **not** passed the full clean-host release gate. Use [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) before promoting a tag. Until a release is published on the [releases page](https://github.com/johnvexcoder/nexora-lab/releases), there are no prebuilt images: the steps below build them on your machine.
 
 ## Clean installation
 
@@ -63,7 +63,7 @@ If you supplied `ADMIN_INITIAL_PASSWORD`, remove it from `.env` and recreate the
 
 Set `DASHBOARD_BIND_ADDRESS` to the host's management-LAN address and `CORS_ORIGIN` to the exact browser origin, for example `http://192.168.50.10:3000`. Recreate with `docker compose up -d`. Multiple allowed origins can be comma separated. This also governs browser WebSocket origins.
 
-For remote agents to use mutual TLS, also set `AGENT_TLS_BIND_ADDRESS` to that address and permit TCP/4443 from the subnets your monitored hosts live on. The listener accepts only clients holding a certificate from the Core's agent CA and serves nothing but the agent endpoints. If it isn't reachable, agents fall back to their API key on port 3000.
+For remote agents to use mutual TLS, also set `AGENT_TLS_BIND_ADDRESS` to that address and permit TCP/4443 from the subnets your monitored hosts live on. The listener accepts only clients holding a certificate from the Core's agent CA and serves nothing but the agent endpoints. If it isn't reachable, agents fall back to their API key on port 3000. Over plain HTTP they stop doing that once mutual TLS has worked, so that nobody can get at the key by blocking the port: keep the listener reachable, or set `MTLS=off` on the host if you give it up.
 
 Permit TCP/3000 only from your trusted management subnet. Do not router-forward it or expose backend port 4000. Docker-published ports can bypass simple host firewall rules: enforce filtering using Docker-aware firewall rules and/or an upstream management-VLAN firewall, and test reachability from an untrusted host. HTTP exposes passwords and agent credentials to observers on that network; use HTTPS where possible.
 
@@ -72,7 +72,7 @@ Permit TCP/3000 only from your trusted management subnet. Do not router-forward 
 **With an enrollment token (recommended, native agent):**
 
 1. In Settings → Agents → Enroll a host, create a token. Choose how long it lives and how many hosts it may enroll. The token is shown once.
-2. Run the install command the dashboard shows on the host, as root. It installs the agent, then runs `nexora-agent enroll`. The agent generates its own key pair, receives a 90-day client certificate and an API key, writes `/etc/nexora-agent/agent.env`, and starts.
+2. Run the install command the dashboard shows on the host, as root. It installs the agent, then runs `nexora-agent enroll`, which asks for the token. The token isn't part of the command, so it doesn't end up in the shell history. The agent generates its own key pair, receives a 90-day client certificate and an API key, writes `/etc/nexora-agent/agent.env`, and starts.
 3. Confirm the host shows the **mTLS** and **Live** badges. On the host, `nexora-agent diagnose` checks the certificate, the mTLS listener and the API-key path.
 
 The token secret never crosses the network and the API key comes back sealed, so enrollment over trusted-LAN HTTP doesn't expose either. Use HTTPS for the dashboard anyway.
@@ -105,9 +105,109 @@ nexora.example.com {
 }
 ```
 
-Replace the hostname with your own and arrange certificate issuance. Caddy handles WebSocket upgrades. Other proxies must forward `/`, `/api/`, `/ws` and `/api/agent/stream`, preserve Host, and support WebSocket upgrades with a long read timeout. They must also pass `/api/logs/tail` on without buffering, or live logs arrive late. A proxy in another container cannot use its own loopback to reach Nexora Lab: use an explicitly configured private network instead.
+Replace the hostname with your own and arrange certificate issuance. Caddy handles WebSocket upgrades. Other proxies must forward `/`, `/api/`, `/ws` and `/api/agent/stream`, preserve Host, and support WebSocket upgrades with a long read timeout. They must also pass `/api/logs/tail` and `/api/ai/` on without buffering, or live logs and the copilot's answers arrive late. A proxy in another container cannot use its own loopback to reach Nexora Lab: use an explicitly configured private network instead.
+
+Set `TRUST_PROXY=2` when a proxy of your own stands in front: one for it and one for the bundled web server. Without it, everybody seems to come from the proxy's address, and one person's wrong passwords slow everybody down. Never set it higher than the number of proxies there really are, or visitors can claim any address they like.
 
 Set `DEPLOYMENT_PROFILE=hardened`, `COOKIE_SECURE=true`, `CORS_ORIGIN=https://nexora.example.com`, `MOCK_MODE=false`, a 32+ character random encryption key, and verified Proxmox TLS. Recreate the containers. Permit only the proxy's TCP/443 (and TCP/80 if required for certificate issuance) externally. Keep 3000/4000 unreachable externally. The agent mTLS port (4443) terminates TLS itself and must not sit behind a TLS-terminating proxy; forward it as plain TCP if agents connect from outside, and set `AGENT_TLS_PUBLIC_URL=https://HOST:PORT` (or `AGENT_TLS_PUBLIC_PORT`) when the address agents use differs from the dashboard host and port 4443. Test HTTPS login, Secure cookies, logout, WebSocket updates, and agent pairing through the real proxy. Do not publish until these checks pass. Public `/api/health` is coarse liveness, not confirmation that every monitored host is reachable; authenticated `/api/diagnostics` provides provider detail.
+
+### Certificates of your own CA
+
+Nexora checks the certificates of the servers it talks to: the single sign-on provider, the mail server, a local AI, Proxmox. If yours come from a CA of your own, give Nexora its certificate in a `docker-compose.override.yml`:
+
+```yaml
+services:
+  backend:
+    environment:
+      - NODE_EXTRA_CA_CERTS=/certs/ca.pem
+    volumes:
+      - ./ca.pem:/certs/ca.pem:ro
+```
+
+## Single sign-on
+
+Nexora signs people in with a provider you run already, over OpenID Connect. Set it up under **Settings → Security** as a super administrator. It works with any provider that speaks OpenID Connect and signs with a key pair.
+
+1. At the provider, create a confidential client (often called "web application"). As its redirect address, use the one Nexora shows: `https://YOUR_NEXORA/api/auth/sso/callback`.
+2. In Nexora, enter the issuer, the client ID and the client secret.
+3. Say who gets in: a group or an address becomes a role. Everybody else stays out, unless you choose otherwise.
+4. Turn it on. Nexora first makes sure that the provider can be reached and answers as it should.
+
+| Provider | Issuer | Good to know |
+| --- | --- | --- |
+| **authentik** | `https://auth.example.com/application/o/nexora/` | Choose a signing key in the provider there |
+| **Authelia** | `https://auth.example.com` | Add `groups` to the scopes |
+| **Keycloak** | `https://auth.example.com/realms/home` | For groups, add a Group Membership mapper with the claim name `groups` |
+| **Google** | `https://accounts.google.com` | Tells no groups, so use addresses. Nexora needs an https address |
+
+- **The provider's address must use https.** With a CA of your own, see [above](#certificates-of-your-own-ca).
+- **Existing accounts** are not taken over by name. Sign in with the password once and connect the provider under **Settings → Account**.
+- **Roles follow the rules at every sign-in.** Somebody who loses the group loses the role the next time they sign in.
+- **Super administrators can always use their password.** Otherwise nobody could repair this while the provider is down.
+- **Removing somebody at the provider** keeps them from signing in again. Sessions and API tokens they have already go on until they expire: switch the account off under **Settings → Users** to end them at once.
+
+These steps follow the documentation of each provider. The automated tests run against a provider made for them, not against the products above.
+
+## Copilot and AI agents
+
+Nothing of this is on at first, and Nexora sends nothing to any AI until an administrator connects one. There are two ways, and you can use both.
+
+### An AI inside Nexora
+
+The copilot answers questions about the lab at the side of every page, sums up incidents and writes the opening of the daily digest. Connect one under **Settings → Copilot**. Nexora asks it a real question before you can use it, and shows what went wrong if that fails.
+
+| | Where the text goes | What you need |
+| --- | --- | --- |
+| **Ollama, LM Studio, vLLM** or another server with an OpenAI-compatible API | It stays in your network | The address, and a model that can use tools |
+| **Anthropic (Claude), OpenAI, Google Gemini, xAI (Grok), DeepSeek, Mistral, Groq, OpenRouter, NVIDIA** | To that company | An API key from its developer site |
+
+- **A subscription is not an API key.** The free and paid plans of ChatGPT, Claude and other chat apps can't be used here. Some of the companies above have a free allowance for their API; their terms say how much, and what they do with the text.
+- **It can only look.** It reads hosts, metrics, incidents and updates, with the rights of whoever is asking. Logs have a switch of their own. If you allow it, it may also *suggest* an action or a runbook. Somebody with the right to do so approves each one, and the host still has to allow it.
+- **Secrets are taken out before anything is sent**, as far as Nexora recognizes them: passwords, tokens and keys in log lines and messages. No filter catches everything, so leave logs switched off for a cloud provider if your programs print private things.
+- **Text from logs and containers can try to talk an AI into something.** That is why it can't act by itself. Read a suggestion before you approve it.
+- **A limit per person and day** keeps the bill small. Set a limit at the provider as well.
+- **Local servers** need their address in your network, such as `http://192.168.1.20:11434`. `localhost` means Nexora's own container. Ollama listens only on its own machine until you set `OLLAMA_HOST=0.0.0.0`; allow only Nexora to reach it, because it has no login.
+
+### Your own AI agent
+
+Agents such as Claude Code, Codex, Gemini CLI, OpenCode and Hermes Agent can look at your lab through Nexora's MCP server. They keep their own login and model. Create a token under **Settings → API & agents**; the page shows what to enter for each.
+
+The agent sees what its token and its owner may see. It has 11 tools to look things up and two to suggest an action or a runbook, which somebody then approves in Nexora. Claude Code, Codex and OpenCode were connected and used with this version. The steps for Gemini CLI and Hermes Agent follow their documentation.
+
+The address is `https://YOUR_NEXORA/api/mcp`. Without HTTPS the token travels unencrypted, so do that only in a network you trust.
+
+### The daily digest
+
+What the last 24 hours were like: incidents, outages, changes, storage and updates. Turn it on under **Settings → Copilot**, and choose the hour and the channels. It works without an AI.
+
+## API and tokens
+
+Everything on the pages that is worth automating has an address in the API. Your Nexora documents it under `/docs/api`, and `/api/openapi.json` is the machine-readable version. Create a token under **Settings → API & agents** and send it as `Authorization: Bearer nxr_…`.
+
+| A token may | Which means |
+| --- | --- |
+| `read` | Look at hosts, metrics, incidents, updates and runbooks, also live over `/ws` |
+| `logs` | Read log lines and the output of actions |
+| `respond` | Take on and close incidents, write notes, silence |
+| `act` | Run actions and runbooks |
+| `agent` | Use the MCP server |
+
+A token never does more than the person it belongs to, and stops working when their account is switched off. It is shown once. When you change your password you can choose to delete your tokens with it, and you should after a break-in. A password that an administrator resets always deletes them.
+
+## Sites
+
+If your hosts are in several places, make a site for each under **Fleet → Sites** and put the hosts in them. Containers, VMs and guests go with the machine they run on, unless you put them elsewhere. The overview then shows how each place is doing, the fleet can be narrowed to one of them, and the copilot and the API know them too. Alert rules, silences and dashboards go by host, not by site.
+
+## On your phone
+
+Nexora is a web app that can be installed from the browser. There is nothing to download from an app store. It needs HTTPS.
+
+1. Open Nexora on the phone and choose **Install** or **Add to home screen** in the browser's menu. On an iPhone or iPad that is under Share in Safari, and it has to be done before notifications can be switched on.
+2. Open it from the home screen and turn on **Settings → Account → Notifications on this device**.
+
+Notifications go through the push service of the browser (Google, Mozilla or Apple). They are encrypted for your device, so that service can't read them. Nexora's server has to be able to reach it. Signing out ends them for that device.
+
+This was tested in a desktop browser and against a stand-in for the push service, not on real phones yet. Press **Send a test** after turning it on.
 
 ## Long-term metrics
 
@@ -356,7 +456,65 @@ docker compose up -d --wait
 - **No message arrives:** press Test on the channel; the answer says what went wrong. If the test arrives, check the channel's lowest severity and hosts, whether a silence covers the host, and the incident's timeline, which lists every message.
 - **Readiness or disk failure:** `docker compose logs --tail=100 backend frontend`; do not paste logs containing secrets publicly. Check disk space, volume ownership and `/api/diagnostics` after authenticating.
 - **Forgotten administrator:** stop the backend and run `docker compose run --rm --no-deps backend node dist/cli/dashboardctl.js reset-admin`. Save its one-time output securely; restart. Other CLI commands include `status`, `verify-db`, `recovery`, `repair-db`, and `emergency-unlock`.
-- **Encryption keys:** never change an existing environment key directly. Environment-key rotation is intentionally refused rather than silently damaging stored secrets; retain it during this rename. Offline file-key rotation (`rotate-secrets`) creates a pre-rotation database backup and keeps `secrets.key.previous`/`secrets.key.next` for interrupted-operation recovery. Stop the backend first, preserve the old DB/key, and after interruption restore that pair rather than guessing which key belongs to which database.
+- **Encryption key:** never just change it. [The encryption key](#the-encryption-key) says how to replace it. `rotate-secrets` makes a backup of the database first and keeps `secrets.key.previous` and `secrets.key.next`. If it was interrupted, go back to that backup together with the old key rather than guessing which key belongs to which database.
+
+## Releases
+
+A release has images for x86-64 and ARM64 in GitHub's container registry, a `docker-compose.yml` that names them by digest, a list of everything inside (SBOM) and checksums. All of it is signed by the workflow that built it, without a key that could be stolen. With [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) you can check that:
+
+```sh
+cosign verify-blob --bundle SHA256SUMS.bundle \
+  --certificate-identity-regexp '^https://github.com/johnvexcoder/nexora-lab/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+`cosign verify` with the same two options checks an image. **No release has been published this way yet**, so until one is on the [releases page](https://github.com/johnvexcoder/nexora-lab/releases), build from source as described above.
+
+## Security, and what to know about it
+
+Nexora can restart services and open terminals on your machines, so it is worth knowing how that is kept in check, and where it ends.
+
+**What protects you**
+
+- Every host has its own list of what Nexora may do there. It is empty at first, and only root on that host can change it.
+- Actions and terminals travel over a channel that is encrypted from Nexora to the part of the agent that carries them out. Each side knows the other's key, and a message that is changed or sent twice is refused. The part of the agent that reports runs without root.
+- Hosts open no port. They connect to Nexora with a certificate of their own, which you can revoke.
+- Passwords are stored as slow hashes. Keys, tokens for other services and authenticator secrets are encrypted, with the key kept outside of the database.
+- Terminals, accounts, sign-in and mail settings ask for the password or a code again.
+- Everything that somebody does is in the audit log here, and what was done on a host is in its own log too.
+
+**What you should know**
+
+- **Whoever controls Nexora controls what the hosts allow.** Allow only what you use. A terminal can do all that its user can do on that host, so don't give it root or somebody with `sudo` without need.
+- **Plain HTTP can be read along** by anybody in the same network, passwords included. Use HTTPS, or a network you trust.
+- **A forgotten password can be reset by email or security questions,** for accounts that set this up. Whoever reads that mailbox or knows the answers gets in, unless the account has two-factor sign-in too.
+- **The page for a forgotten password shows whether an account has set up a way back in.** Somebody who can open Nexora could use that to find out names.
+- **Visitors see what you tick, and no more.** Logs and incidents can name any host, so think twice about those two.
+- **Backups hold everything** except the key. Keep the two apart, and both off the machine.
+- **It has been reviewed and tested by those who wrote it**, not by an independent firm. No one can promise you software without a hole, so keep Nexora up to date and off the open internet.
+
+Found a problem? Open an issue that says only that you found one, without details, and you'll hear how to send them.
+
+### The encryption key
+
+Nexora encrypts what it stores for other services with one key. It comes from `SECRET_ENCRYPTION_KEY` in `.env` or, if that is empty, from `secrets.key` in the data directory, which Nexora makes itself. **Changing or deleting the value in `.env` makes everything stored with it unreadable.** To replace it, for example because it still is the one from an example file, do this:
+
+```sh
+docker compose stop backend
+docker compose run --rm --no-deps backend node dist/cli/dashboardctl.js key-to-file
+```
+
+Now empty `SECRET_ENCRYPTION_KEY=` in `.env`, but keep the old value with your older backups, which still need it. Then:
+
+```sh
+docker compose run --rm --no-deps backend node dist/cli/dashboardctl.js rotate-secrets
+docker compose up -d --wait
+```
+
+The key is now in `/data/secrets.key`, and a backup needs that file with it: `docker compose cp backend:/data/secrets.key backup-export/`. The old one stays next to it as `secrets.key.previous`. Delete that once you have made a backup with the new key and seen that everything works. If the key was known to others, also change what it protected: tokens, webhook addresses, the mail password and AI keys.
+
+If you already use `secrets.key`, `rotate-secrets` alone is enough.
 
 ## Uninstall
 

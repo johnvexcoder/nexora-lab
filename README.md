@@ -6,7 +6,7 @@
 
 **See, understand and run your whole homelab from one place.**
 
-Live metrics, logs, alerts, runbooks, terminals and dashboards for your servers, VMs and containers.<br>
+Live metrics, logs, alerts, runbooks, terminals, dashboards and an AI copilot for your servers, VMs and containers.<br>
 Self-hosted and open source. Your data stays on your own server.
 
 [![Version](https://img.shields.io/static/v1?style=for-the-badge&label=Version&message=1.0.17&color=34D399)](https://github.com/johnvexcoder/nexora-lab/releases)
@@ -49,6 +49,7 @@ It comes in two parts. **Nexora Lab** (this repository) is the dashboard you ope
 - [Try the demo first](#try-the-demo-first)
 - [Screenshots](#screenshots)
 - [Features](#features)
+- [Copilot and AI agents](#copilot-and-ai-agents)
 - [How it works](#how-it-works)
 - [Installation](#installation)
 - [Add your hosts](#add-your-hosts)
@@ -74,6 +75,11 @@ This is the largest update so far. Nexora went from a dashboard to look at to a 
 | **Logs** | – | Journal and container logs of every host, searchable and live |
 | **Alerts** | A feed of events | Rules you can shape, incidents that group what belongs together, and seven kinds of channels |
 | **Operations** | – | Actions, runbooks, an updates center and a web terminal, allowed host by host |
+| **AI** | – | A copilot that knows your lab, with the AI of your choice or one on your own hardware, and a server for your own AI agent |
+| **Signing in** | Password and two-factor | Also single sign-on with authentik, Authelia, Keycloak, Google or another OpenID Connect provider |
+| **On the phone** | A web page | An app installed from the browser, with notifications |
+| **More than one place** | – | Sites, each with its own state |
+| **Automation** | – | A documented API with tokens that can only do what you tick |
 | **Agent** | Needs Node.js | A single binary with packages for Debian, Fedora, Alpine, Arch and more |
 | **Joining a host** | Copy an API key | A one-time token, then mutual TLS with certificates that renew themselves |
 
@@ -124,6 +130,10 @@ The demo has a data volume of its own, so an installation next to it is not affe
     <td><img src="img/topology.webp" alt="A map of the infrastructure"><br><b>Topology.</b> How it all hangs together.</td>
   </tr>
   <tr>
+    <td><img src="img/copilot.webp" alt="The copilot next to the overview, answering which disks fill up soonest"><br><b>Copilot.</b> Ask about your lab in your own words.</td>
+    <td><img src="img/digest.webp" alt="The daily digest with incidents, changes, storage and updates"><br><b>Daily digest.</b> What the last 24 hours were like.</td>
+  </tr>
+  <tr>
     <td><img src="img/wallboard.webp" alt="A wallboard for a large screen"><br><b>Wallboards.</b> For the TV on the wall.</td>
     <td><img src="img/status-page.webp" alt="A public status page with 90 days of uptime"><br><b>Status page.</b> For the people who use your services.</td>
   </tr>
@@ -134,7 +144,7 @@ The demo has a data volume of its own, so an installation next to it is not affe
 <br><b>And on your phone.</b>
 </div>
 
-<sub>All screenshots show the demo.</sub>
+<sub>All screenshots show the demo. Its copilot answers by a few rules, without an AI.</sub>
 
 ## Features
 
@@ -146,6 +156,8 @@ The demo has a data volume of its own, so an installation next to it is not affe
 - **Wallboards.** Dashboards that take turns on a TV or tablet that nobody has to sign in to. A link opens one, and it can read only what is on it.
 - **Status page.** A public page with the names you choose, up to 90 days of uptime, and notices about problems and maintenance.
 - **Topology.** A live map from the internet connection down to each container.
+- **Sites.** For a lab in more than one place: put hosts in sites and see how each is doing.
+- **On your phone.** Install Nexora from the browser and get incidents as notifications. No app store involved; it needs HTTPS.
 
 ### Understand
 
@@ -155,6 +167,8 @@ The demo has a data volume of its own, so an installation next to it is not affe
 - **Alerts.** Rules for values, missing hosts and containers, log lines, and anything unlike other days. A rule shows how often it would have spoken up last week *before* you save it.
 - **Incidents.** Related alerts become one incident with a timeline, so a power cut is one message and not twenty. Silences and planned maintenance keep quiet when you want them to.
 - **Messages** by ntfy, Gotify, Discord, Slack, Telegram, email or webhook.
+- **Daily digest.** Incidents, changes, storage that fills up and pending updates, once a day.
+- **Copilot.** Ask what is going on, and have an incident summed up. [More below](#copilot-and-ai-agents).
 
 ### Act
 
@@ -166,9 +180,41 @@ The demo has a data volume of its own, so an installation next to it is not affe
 ### Run it with peace of mind
 
 - **Accounts and roles,** two-factor sign-in, recovery codes, session control, optional guest access and an audit log.
+- **Single sign-on** over OpenID Connect, with rules that turn a group or an address into a role.
+- **API.** Tokens with scopes, documentation inside Nexora and an OpenAPI file.
 - **Backups** of the database on a schedule, with a command line tool for restoring and recovery.
 - **Fast by keyboard.** <kbd>Ctrl</kbd> <kbd>K</kbd> finds any page, host, dashboard or action, and <kbd>?</kbd> lists the shortcuts.
 - **Yours to style.** Dark and light, seven accent colors, comfortable or compact.
+
+## Copilot and AI agents
+
+Nothing of this is on at first, and nothing about your lab goes to an AI until you connect one. There are three ways.
+
+| | How | What it costs |
+| --- | --- | --- |
+| **On your own hardware** | Ollama, LM Studio, vLLM, or another server with an OpenAI-compatible API. For models such as Hermes, Llama or Qwen that can use tools. | Nothing, and nothing leaves your network |
+| **With an API key** | Claude, ChatGPT (OpenAI), Gemini, Grok, DeepSeek, Mistral, Groq, OpenRouter or NVIDIA | What the company charges. Gemini, Groq, OpenRouter and NVIDIA have free allowances with limits |
+| **Your own AI agent** | Claude Code, Codex, OpenCode, Gemini CLI or Hermes Agent connects to Nexora over MCP | It keeps its own login, so what you have already |
+
+- **It looks things up, and can't act.** It may suggest an action if you allow that. A person approves it, and the host has to allow it as well.
+- **It sees what you may see,** and logs only if you switch them on. Passwords and tokens that Nexora recognizes are taken out first.
+- **Nexora tries a connection before it can be used,** so you see at once whether your key and model work.
+
+> [!NOTE]
+> A ChatGPT or Claude *subscription* is not an API key and can't power the copilot. Connect Codex or Claude Code as your own agent instead.
+
+<details>
+<summary><b>What has been tried, and what has not</b></summary>
+
+<br>
+
+- **Claude Code, Codex and OpenCode** were connected to Nexora and have used its tools.
+- **Gemini CLI and Hermes Agent** are described after their own documentation, and have not been tried yet.
+- **The AI companies and local servers** are connected as their documentation says, and tested against stand-ins that answer the way it describes, not with a real key. That is why Nexora tests your connection first. If it fails although your key is right, please [open an issue](https://github.com/johnvexcoder/nexora-lab/issues).
+
+</details>
+
+How to set it up: [Copilot and AI agents](PRODUCTION.md#copilot-and-ai-agents) in the full guide.
 
 ## How it works
 
@@ -193,6 +239,7 @@ flowchart LR
   C --- D
   C -. optional .-> V["VictoriaMetrics<br/>VictoriaLogs"]
   C --> N["ntfy, Discord, email…"]
+  C -. optional .-> AI["An AI you choose"]
   C --- W
   W --> B["Browser, phone, TV"]
 ```
@@ -204,7 +251,7 @@ flowchart LR
 ## Installation
 
 > [!NOTE]
-> Nexora Lab is a release candidate. It is well tested by its automated tests, but the full acceptance run on clean servers in [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) is still open. Keep it on a trusted network and keep backups.
+> Nexora Lab is a release candidate. It is well tested by its automated tests, but the full acceptance run on clean servers in [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) is still open. Single sign-on, phone notifications and the AI providers were tested against stand-ins that follow the documentation, not against the real services yet. Keep Nexora on a trusted network and keep backups.
 
 | | You need |
 | --- | --- |
@@ -267,7 +314,7 @@ The full guide, with HTTPS, backups and recovery, is in **[PRODUCTION.md](PRODUC
 ## Add your hosts
 
 1. In Nexora, open **Settings → Agents → Enroll a host** and create a token.
-2. Copy the install command it shows and run it on the host as root.
+2. Copy the install command it shows, run it on the host as root, and paste the token when it asks.
 3. The host appears within seconds, with the badges **mTLS** and **Live**.
 
 By default a host only reports. To let Nexora do things there, say so on the host itself:
@@ -294,9 +341,10 @@ Everyday settings are in the interface. The rest is in `.env`; run `docker compo
 | `CORS_ORIGIN` | `http://localhost:3000` | The exact address you type in the browser |
 | `AGENT_TLS_BIND_ADDRESS` | `127.0.0.1` | Address agents connect to with mutual TLS |
 | `AGENT_TLS_PORT` | `4443` | Port for agents |
-| `SECRET_ENCRYPTION_KEY` | – | Encrypts stored secrets. Never change it afterwards |
+| `SECRET_ENCRYPTION_KEY` | – | Encrypts stored secrets. Don't just change it, [replace it like this](PRODUCTION.md#the-encryption-key) |
 | `DEPLOYMENT_PROFILE` | `lan` | `lan` for a trusted network, `hardened` behind HTTPS |
 | `COOKIE_SECURE` | `false` | `true` when you open Nexora over HTTPS |
+| `TRUST_PROXY` | `1` | `2` with a reverse proxy of your own in front |
 | `MOCK_MODE` | `false` | `true` runs the demo |
 | `HISTORY_ROLLUP_DAYS` | `30` | Days of metrics kept in the database |
 | `LOG_HISTORY_DAYS` | `7` | Days of logs kept, up to `LOG_HISTORY_MAX_MB` |
@@ -339,7 +387,9 @@ Coming from an earlier version? The database is upgraded at the first start and 
 
 - **You decide what Nexora may do.** Each host has its own list, only root on that host can change it, and it is empty at first.
 - **Agents prove who they are** with a certificate that is renewed on its own and can be revoked in the interface. Actions are signed by Nexora and checked by the host.
-- **Delicate things ask again.** Terminals want your password or authenticator code, and drastic actions want the host's name.
+- **Delicate things ask again.** Terminals, accounts and sign-in settings want your password or authenticator code, and drastic actions want the host's name.
+- **Secrets are encrypted** where they are stored, and never shown again.
+- **AI is kept on a short leash.** It is off at first, reads only, and can't approve its own suggestions.
 - **Everything is on record.** Who did what, when and from where, in the audit log here and in the log of the host.
 - **An emergency lock** stops actions, runbooks and terminals and closes wallboards and the status page.
 
@@ -349,6 +399,8 @@ Coming from an earlier version? The database is upgraded at the first start and 
 | **Viewer** | Yes | | |
 | **Operator** | Yes | Yes | |
 | **Administrator** | Yes | Yes | Yes |
+
+Both parts had a security review for this version, and what it found is fixed and covered by tests. That was done by those who build Nexora, not by an independent firm, and nobody can promise software without a hole. So keep Nexora up to date, on a trusted network or behind HTTPS, and allow only what you use. [Security, and what to know about it](PRODUCTION.md#security-and-what-to-know-about-it) says where the protection ends.
 
 Found a security problem? Please don't post the details in public. [Open an issue](https://github.com/johnvexcoder/nexora-lab/issues) that only says you found one, and you'll hear how to send them.
 
@@ -405,7 +457,8 @@ More in [Troubleshooting and recovery](PRODUCTION.md#troubleshooting-and-recover
 
 | Document | What it covers |
 | --- | --- |
-| **[PRODUCTION.md](PRODUCTION.md)** | Installing, HTTPS, metrics, logs, alerts, actions, dashboards, backups and recovery |
+| **[PRODUCTION.md](PRODUCTION.md)** | Installing, HTTPS, single sign-on, AI, API, metrics, logs, alerts, actions, dashboards, backups, security and recovery |
+| **API** | In your own Nexora under `/docs/api` |
 | **[SETUP.md](SETUP.md)** | Working on the code |
 | **[PROTOCOL.md](PROTOCOL.md)** | How Nexora and its agents talk to each other |
 | **[RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md)** | What has to be checked before a release |
@@ -425,7 +478,10 @@ In `backend/.env`, set `DEPLOYMENT_PROFILE=development`, `MOCK_MODE=true`, `CORS
 
 ```bash
 npm test && npm run lint && npm run typecheck && npm run build
+npm run e2e
 ```
+
+The last one opens the built interface in Chrome or Chromium and clicks through it. If it doesn't find your browser, set `CHROME=/path/to/chrome`.
 
 | Part | Built with |
 | --- | --- |
