@@ -974,7 +974,7 @@ describe('alerts API', () => {
     assert.match(feed, /High CPU/);
     assert.match(feed, /Resolved/);
     for (const [where, text] of [['incident', guest.text], ['feed', feed]]) {
-      assert.doesNotMatch(text, /spare key|admin|Discord|404|vpn/i, where);
+      assert.doesNotMatch(text, /spare key|admin|Discord|\b404\b|vpn/i, where); // \b: ids are full of digits
     }
   });
 

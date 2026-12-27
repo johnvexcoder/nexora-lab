@@ -33,12 +33,15 @@ let streams: typeof import('../services/agentStream')['agentStreams'];
 
 type Sealed = { kind: string; data: Buffer };
 
+// The same for every test: after an update Nexora looks again by itself, and that may only reach the host in the next test
+const hostKey = crypto.generateKeyPairSync('ed25519');
+
 /**
  * The operator's half of the conversation, written from the protocol and not
  * from the Core's code. The real one is Go: see internal/operator there.
  */
 class FakeOperator {
-  readonly identity = crypto.generateKeyPairSync('ed25519');
+  constructor(readonly identity: crypto.KeyPairKeyObjectResult = hostKey) {}
   allow: Record<string, string[]> = { containers: ['*'], services: ['*', '!ssh'], updates: ['*'], power: ['*'], terminal: ['*'], 'container-terminal': ['*'], maintenance: ['*'] };
   /** What was asked for, `describe` left out. */
   readonly asked: Array<{ id: string; action: string; args: any; by: string; attach?: boolean; offset?: number }> = [];
@@ -310,7 +313,7 @@ describe('what a host allows', () => {
   });
 
   it('stops talking to a host with another identity until an administrator accepts it', async () => {
-    fake = new FakeOperator();
+    fake = new FakeOperator(crypto.generateKeyPairSync('ed25519'));
     operatorListener('agent-one', true);
     await until('noticed', () => hosts().get('one')!.state === 'changed');
     const refused = await api('POST', '/actions', { host: 'one', action: 'container.restart', args: { name: 'web' } });
