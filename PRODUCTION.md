@@ -6,7 +6,7 @@ Target: a single Linux host with Docker Engine and Compose v2 (`docker compose`)
 
 Install Git, OpenSSL, curl, Docker Engine and its Compose plugin using your distribution/provider instructions. Verify `docker version`, `docker compose version`, available disk and clock synchronization. Access to Docker is effectively administrator access to the host. Native Node is not needed for Compose builds. Builds require access to the npm and container registries.
 
-This candidate has **not** passed the full clean-host release gate. Use [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) before promoting a tag. Until a release is published on the [releases page](https://github.com/johnvexcoder/nexora-lab/releases), there are no prebuilt images: the steps below build them on your machine.
+This candidate has **not** passed the full clean-host release gate. Use [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) before promoting a tag. The steps below build Nexora on your machine. From version 1.1.0-rc.1 on, a [release](#releases) also brings images that are ready to run.
 
 ## Clean installation
 
@@ -469,7 +469,18 @@ cosign verify-blob --bundle SHA256SUMS.bundle \
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-`cosign verify` with the same two options checks an image. **No release has been published this way yet**, so until one is on the [releases page](https://github.com/johnvexcoder/nexora-lab/releases), build from source as described above.
+`cosign verify` with the same two options checks an image.
+
+To install a release instead of building it, download its `docker-compose.yml` and `env.example` from the [releases page](https://github.com/johnvexcoder/nexora-lab/releases) into a directory of their own:
+
+```sh
+mv env.example .env
+chmod 600 .env
+sed -i "s|^SECRET_ENCRYPTION_KEY=.*|SECRET_ENCRYPTION_KEY=$(openssl rand -hex 32)|" .env
+docker compose up -d --wait
+```
+
+After that, go on as in [Clean installation](#clean-installation). To update, replace `docker-compose.yml` with the one of the new release and run the last command again, after a backup. A release with `-rc` in its version is a release candidate: for trying out, with a backup at hand.
 
 ## Security, and what to know about it
 

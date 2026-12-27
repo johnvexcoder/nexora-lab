@@ -1,6 +1,6 @@
 {
   "name": "@nexora/backend",
-  "version": "1.0.17",
+  "version": "1.1.0-rc.1",
   "private": true,
   "description": "Nexora Lab backend - telemetry engine, REST API and WebSocket push",
   "main": "dist/index.js",

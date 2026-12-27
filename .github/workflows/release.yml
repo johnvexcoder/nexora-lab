@@ -119,4 +119,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
-        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes --title "Nexora Lab $VERSION" release/*
+        run: |
+          # The release page must not offer a release candidate as the newest version
+          case "$VERSION" in *-*) set -- --prerelease ;; *) set -- ;; esac
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes "$@" --title "Nexora Lab $VERSION" release/*

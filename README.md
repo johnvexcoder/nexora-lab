@@ -9,7 +9,7 @@
 Live metrics, logs, alerts, runbooks, terminals, dashboards and an AI copilot for your servers, VMs and containers.<br>
 Self-hosted and open source. Your data stays on your own server.
 
-[![Version](https://img.shields.io/static/v1?style=for-the-badge&label=Version&message=1.0.17&color=34D399)](https://github.com/johnvexcoder/nexora-lab/releases)
+[![Version](https://img.shields.io/static/v1?style=for-the-badge&label=Version&message=1.1.0-rc.1&color=34D399)](https://github.com/johnvexcoder/nexora-lab/releases)
 [![License](https://img.shields.io/static/v1?style=for-the-badge&label=License&message=GPLv3&color=3B82F6&logo=gnu&logoColor=white)](LICENSE)
 [![Runs on](https://img.shields.io/static/v1?style=for-the-badge&label=Runs%20on&message=Docker%20Compose&color=2496ED&logo=docker&logoColor=white)](#installation)
 [![Nexora Agent](https://img.shields.io/static/v1?style=for-the-badge&label=Pairs%20with&message=Nexora%20Agent&color=A78BFA)](https://github.com/johnvexcoder/nexora-agent)
