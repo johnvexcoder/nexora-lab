@@ -1,9 +1,11 @@
 import { Link, useSearchParams } from 'react-router-dom';
+import { Newspaper } from 'lucide-react';
 import { ActivityTab } from '@/components/alerts/ActivityTab';
 import { ChannelsTab } from '@/components/alerts/ChannelsTab';
 import { IncidentsTab } from '@/components/alerts/IncidentsTab';
 import { RulesTab } from '@/components/alerts/RulesTab';
 import { SilencesTab } from '@/components/alerts/SilencesTab';
+import { TOOLBAR_BUTTON } from '@/components/mission/CustomWindow';
 import { PageHeader } from '@/components/mission/Panel';
 import { useIncidents } from '@/hooks/useAlerts';
 import { ALERT_SEVERITIES } from '@/lib/alerts';
@@ -45,7 +47,17 @@ export default function AlertsPage() {
 
   return (
     <div className="mx-auto flex w-full max-w-[1100px] flex-col gap-4">
-      <PageHeader title="Alerts">
+      <PageHeader
+        title="Alerts"
+        actions={
+          has('runbooks.view') && (
+            <Link to="/digest" className={TOOLBAR_BUTTON}>
+              <Newspaper className="size-3.5" aria-hidden="true" />
+              Daily digest
+            </Link>
+          )
+        }
+      >
         <Summary />
       </PageHeader>
       <nav aria-label="Alerts" className="no-scrollbar -mx-4 flex gap-1 overflow-x-auto border-b border-surface-border px-4 sm:mx-0 sm:px-0">

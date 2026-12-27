@@ -1,5 +1,7 @@
 import type { ServerRuntime } from '../types';
 import { getDb } from '../db/database';
+import { Places } from './places';
+import { readContainers, readTags } from './reported';
 import { resolveSystemTags, type SystemTagReport } from '../services/systemTags';
 
 const STALE_THRESHOLD_MS = 60_000;
@@ -89,10 +91,6 @@ interface ReconciliationResult {
   parentViolations: Array<{ agentId: string; hostName: string; agentIp: string; nodeIp: string }>;
   /** Agents matched to guests with "VM Running, Agent Offline" */
   offlineAgents: Array<{ serverId: string; hostName: string }>;
-}
-
-function safeJson<T>(raw: string, fallback: T): T {
-  try { return JSON.parse(raw) as T; } catch { return fallback; }
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -350,7 +348,7 @@ function enrichServerWithAgent(
   agent: AgentRow,
   parentNode?: ServerRuntime,
 ): void {
-  const containers = safeJson<{ id: string; name: string; running: boolean; image: string; ports?: string[] }[]>(agent.containers_json, []);
+  const containers = readContainers(agent.containers_json);
 
   server.agentHostId = agent.host_id;
 
@@ -421,7 +419,7 @@ function enrichServerWithAgent(
   server.containers = containers;
 
   // System Tags resolved from the agent's report
-  server.tags = resolveSystemTags(safeJson<SystemTagReport>(agent.tags_json, {}));
+  server.tags = resolveSystemTags(readTags(agent.tags_json));
 
   // ── History ──
   const cpuPct = server.cpu;
@@ -446,10 +444,16 @@ function enrichServerWithAgent(
 }
 
 /**
+ * With containers it is `docker-${host_name}`, which is what the links of the
+ * container cards are made of.
+ */
+const idOf = (agent: AgentRow): string => (readContainers(agent.containers_json).length > 0 ? `docker-${agent.host_name}` : `agent-${agent.host_id}`);
+
+/**
  * Build a standalone ServerRuntime for an unmatched agent.
  */
-export function buildAgentRuntime(agent: AgentRow, agentIsStale: boolean, parentNodeId?: string, parentTempC?: number): ServerRuntime {
-  const containers = safeJson<{ id: string; name: string; running: boolean; image: string; ports?: string[] }[]>(agent.containers_json, []);
+export function buildAgentRuntime(agent: AgentRow, agentIsStale: boolean, parentNodeId?: string, parentTempC?: number, serverId = idOf(agent)): ServerRuntime {
+  const containers = readContainers(agent.containers_json);
 
   const cpuPct = clamp(agent.cpu_usage, 0, 100);
   const ramPct = agent.ram_total_gb > 0 ? (agent.ram_used_gb / agent.ram_total_gb) * 100 : 0;
@@ -470,11 +474,6 @@ export function buildAgentRuntime(agent: AgentRow, agentIsStale: boolean, parent
     prev.set(key, arr);
     return arr;
   };
-
-  // When agent has Docker containers, use docker-${host_name} as ID so it
-  // aligns with the Container Lists card link pattern (/servers/docker-${hostName}).
-  const hasContainers = containers.length > 0;
-  const serverId = hasContainers ? `docker-${agent.host_name}` : `agent-${agent.host_id}`;
 
   // Resolve real LAN IP address (extract non-bridge IP if agent reported 172.17.0.1)
   const agentIp = extractRealAgentIpFromRow(agent);
@@ -541,7 +540,7 @@ export function buildAgentRuntime(agent: AgentRow, agentIsStale: boolean, parent
       load: ph('load', agentIsStale ? 0 : round(agent.load_1, 2)),
     },
     containers: agentIsStale ? containers.map(c => ({ ...c, running: false })) : containers,
-    tags: resolveSystemTags(safeJson<SystemTagReport>(agent.tags_json, {})),
+    tags: resolveSystemTags(readTags(agent.tags_json)),
     agentHostId: agent.host_id,
   };
 }
@@ -561,7 +560,7 @@ export function reconcileServers(
 ): ReconciliationResult {
   const db = getDb();
   const rows = db.prepare(
-    `SELECT * FROM agents WHERE last_report_at IS NOT NULL ORDER BY host_name ASC`,
+    `SELECT * FROM agents WHERE last_report_at IS NOT NULL ORDER BY host_name ASC, created_at ASC`,
   ).all() as AgentRow[];
 
   const now = Date.now();
@@ -572,8 +571,10 @@ export function reconcileServers(
   const extraServers: ServerRuntime[] = [];
   const claimedVmids = new Set<string>();
 
+  const places = new Places();
+
   // ── Phase 1: Validate + Match agents ──
-  for (const agent of rows) {
+  const reconcile = (agent: AgentRow): void => {
     const age = now - (agent.last_report_at ?? 0);
     const agentIsStale = agent.status !== 'online' || age > STALE_THRESHOLD_MS;
 
@@ -586,16 +587,18 @@ export function reconcileServers(
         agentIp: agent.ip,
         nodeIp: validation.nodeIp!,
       });
-      continue; // skip this agent entirely
+      return; // skip this agent entirely
     }
 
-    const match = matchAgentToInfrastructure(agent, proxmoxServers, proxmoxGuests, claimedVmids);
+    let match = matchAgentToInfrastructure(agent, proxmoxServers, proxmoxGuests, claimedVmids);
+    const refused = match.kind !== 'none' && !places.allows(agent, match);
+    if (refused) match = { kind: 'none', confidence: 'none', signal: 'none' };
 
     if (match.kind === 'host') {
       // Agent runs ON a Proxmox node — enrich the node itself
       // Pass the node itself as parentNode so temperature inheritance works
       enrichServerWithAgent(match.parentServer!, agent, match.parentServer);
-      continue;
+      return;
     }
 
     if (match.kind === 'guest' && match.guest) {
@@ -617,7 +620,7 @@ export function reconcileServers(
         } else {
           enrichServerWithAgent(guestServer, agent, findParentNode(match.guest.nodeId, proxmoxServers));
         }
-        continue;
+        return;
       }
     }
 
@@ -655,7 +658,7 @@ export function reconcileServers(
     }
 
     // Claim any unmatched Proxmox guests on the same subnet to avoid stale cards
-    if (effectiveIp && isValidIp(effectiveIp)) {
+    if (!refused && effectiveIp && isValidIp(effectiveIp)) {
       for (const server of proxmoxServers) {
         if (!server.spec.ip) continue;
         if (!sameSubnet(effectiveIp, server.spec.ip)) continue;
@@ -668,14 +671,21 @@ export function reconcileServers(
       }
     }
 
-    const containers = safeJson<{ id: string; name: string; running: boolean; image: string; ports?: string[] }[]>(agent.containers_json, []);
-    const hasContainers = containers.length > 0;
-    const id = hasContainers ? `docker-${agent.host_name}` : `agent-${agent.host_id}`;
-    const existing = proxmoxServers.some((s) => s.spec.id === id) || extraServers.some((s) => s.spec.id === id);
-    if (!existing) {
-      extraServers.push(buildAgentRuntime(agent, agentIsStale, parentNodeId, parentTempC));
+    const id = idOf(agent);
+    if (proxmoxServers.some((s) => s.spec.id === id)) return;
+    // Two hosts can have the same name. Neither may hide the other
+    const taken = extraServers.some((s) => s.spec.id === id);
+    extraServers.push(buildAgentRuntime(agent, agentIsStale, parentNodeId, parentTempC, taken ? `${id}-${agent.host_id.slice(0, 8)}` : id));
+  };
+  for (const agent of rows) {
+    try {
+      reconcile(agent);
+    } catch (err) {
+      // One host's bad data must not take the others with it
+      console.error(`[identity] could not read what agent ${agent.id} reported:`, err instanceof Error ? err.message : err);
     }
   }
+  places.done();
 
   // ── Phase 1.5: Second-pass temperature inheritance ──
   // Agents are processed in alphabetical order, so a guest (e.g. docker02) may

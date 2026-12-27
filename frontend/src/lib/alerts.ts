@@ -270,6 +270,8 @@ export function incidentPath(id: number): string {
 
 /** Where a notification leads: its incident, or itself in the feed. */
 export function notificationPath(n: Pick<Notification, 'id' | 'incidentId'>): string {
+  if (n.id.startsWith('ntf-ai-')) return '/runbooks?tab=suggestions';
+  if (n.id.startsWith('ntf-digest-')) return `/digest/${n.id.slice('ntf-digest-'.length)}`;
   return n.incidentId ? incidentPath(n.incidentId) : `/alerts?tab=activity&highlight=${encodeURIComponent(n.id)}`;
 }
 

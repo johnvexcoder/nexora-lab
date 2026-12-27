@@ -61,14 +61,14 @@ export type InfraIconProps = { size?: number; className?: string };
 /** Official-style infrastructure icons — SVG-based for crisp rendering at any size. */
 export const INFRA_ICON_COMPONENTS: Record<string, React.FC<InfraIconProps>> = {
   internet: ({ size = 20 }: InfraIconProps) => <Globe size={size} className="text-info" />,
-  gateway: ({ size = 20 }: InfraIconProps) => <Shield size={size} className="text-teal-400" />,
+  gateway: ({ size = 20 }: InfraIconProps) => <Shield size={size} className="text-accent" />,
   firewall: ({ size = 20 }: InfraIconProps) => <PfSenseIcon size={size} />,
   switch: ({ size = 20 }: InfraIconProps) => <Network size={size} className="text-warn" />,
   bridge: ({ size = 20 }: InfraIconProps) => <Network size={size} className="text-text-muted" />,
   physical: ({ size = 20 }: InfraIconProps) => <Server size={size} className="text-text-secondary" />,
   hypervisor: ({ size = 20 }: InfraIconProps) => <ProxmoxIcon size={size} />,
-  vm: ({ size = 20 }: InfraIconProps) => <Box size={size} className="text-emerald-400" />,
-  lxc: ({ size = 20 }: InfraIconProps) => <Box size={size} className="text-blue-300" />,
+  vm: ({ size = 20 }: InfraIconProps) => <Box size={size} className="text-success" />,
+  lxc: ({ size = 20 }: InfraIconProps) => <Box size={size} className="text-info" />,
   container: ({ size = 20 }: InfraIconProps) => <DockerIcon size={size} />,
   docker: ({ size = 20 }: InfraIconProps) => <DockerIcon size={size} />,
   podman: ({ size = 20 }: InfraIconProps) => <DockerIcon size={size} />,

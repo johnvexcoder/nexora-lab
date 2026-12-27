@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { config } from '../config';
 import { seedDefaultSettings } from './settings';
-import { countUsers, createUser } from './users';
+import { countUsers, createUser, sealTotpSecrets } from './users';
 import { createPasswordHash } from './crypto';
 import { getDb } from '../db/database';
 
@@ -15,7 +15,12 @@ import { getDb } from '../db/database';
  */
 
 export function bootstrapSecurity(): void {
+  if (/^change[_-]?me/i.test(process.env.SECRET_ENCRYPTION_KEY ?? '')) {
+    if (countUsers() === 0) throw new Error('SECRET_ENCRYPTION_KEY still has the value from an example file. Set a random one (openssl rand -hex 32), or leave it empty to have one made');
+    console.warn('[nexora] SECRET_ENCRYPTION_KEY has the value from an example file, which anybody can read. See "The encryption key" in PRODUCTION.md.');
+  }
   seedDefaultSettings();
+  sealTotpSecrets();
   ensureAdminUser();
   seedIntegrations();
 }
@@ -37,6 +42,7 @@ function ensureAdminUser(): void {
   }
 
   if (countUsers() > 0) return;
+  if (/^change[_-]?me/i.test(fromEnv ?? '')) throw new Error('ADMIN_INITIAL_PASSWORD still has the value from an example file. Set your own, or leave it empty to have one made');
 
   const useDemoCredential = config.demoResetAdmin && isMock && !fromEnv;
   const password = fromEnv && fromEnv.length >= 10 ? fromEnv : (useDemoCredential ? 'homelab-demo' : randomBytes(18).toString('base64url'));
@@ -84,7 +90,6 @@ function seedIntegrations(): void {
       ['telegram', 'Telegram', 'telegram'],
       ['email', 'Email (SMTP)', 'email'],
       ['prometheus', 'Prometheus', 'prometheus'],
-      ['ai-assistant', 'AI Assistant', 'ai_assistant'],
     ];
     for (const [id, name, kind] of rows) stmt.run(id, name, kind, now);
   });

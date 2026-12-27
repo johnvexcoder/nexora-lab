@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { isTimeZone } from '../alerts/mutes';
 import { hostList, THRESHOLD_METRICS } from '../alerts/model';
-import { ACTION_IDS, actionOf, type ActionId } from './catalog';
+import { ACTION_IDS, actionOf, type ActionId, type Danger } from './catalog';
 
 /** What a runbook can say. The same words in JSON, in YAML and in the editor. */
 
@@ -115,3 +115,9 @@ export function fill(given: Record<string, unknown>, inputs: Record<string, stri
 
 /** Everything the steps do, for permissions and for what a host has to allow. */
 export const actionsIn = (steps: Step[]): ActionId[] => [...new Set(steps.flatMap((s) => ('do' in s ? [s.do] : [])))];
+
+/** As dangerous as the worst thing it does. */
+export function dangerIn(steps: Step[]): Danger {
+  const all = actionsIn(steps).map((a) => actionOf(a).danger);
+  return all.includes('high') ? 'high' : all.includes('medium') ? 'medium' : 'low';
+}

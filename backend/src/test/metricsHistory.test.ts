@@ -437,6 +437,10 @@ describe('metrics over HTTP', () => {
   it('finds history when a host is addressed by an alias', async () => {
     const now = Date.now();
     fill('docker01', now - 30 * MIN, now, 10_000);
+    const { setSetting } = await import('../security/settings');
+    setSetting('access.guest.scopes', JSON.stringify(['serverStatus', 'cpu']));
+    assert.equal((await get('/api/servers/docker-docker01/history?range=1h')).status, 404, 'a VM, and those are not shared');
+    setSetting('access.guest.scopes', JSON.stringify(['serverStatus', 'cpu', 'vms']));
     const r = (await get('/api/servers/docker-docker01/history?range=1h')).json();
     assert.ok(r.points.length > 100 && r.points[5].cpu === 20);
   });

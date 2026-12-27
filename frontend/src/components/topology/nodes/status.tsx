@@ -20,11 +20,11 @@ export interface StatusMeta {
 }
 
 export const STATUS_META: Record<InfraStatus, StatusMeta> = {
-  online: { color: '#22C55E', bgColor: 'rgba(34,197,94,0.12)', label: 'Online' },
-  degraded: { color: '#F59E0B', bgColor: 'rgba(245,158,11,0.12)', label: 'Degraded' },
-  offline: { color: '#EF4444', bgColor: 'rgba(239,68,68,0.12)', label: 'Offline' },
-  unknown: { color: '#64748B', bgColor: 'rgba(100,116,139,0.12)', label: 'Unknown' },
-  stale: { color: '#64748B', bgColor: 'rgba(100,116,139,0.12)', label: 'Stale' },
+  online: { color: 'rgb(var(--success))', bgColor: 'rgb(var(--success) / 0.12)', label: 'Online' },
+  degraded: { color: 'rgb(var(--warn))', bgColor: 'rgb(var(--warn) / 0.12)', label: 'Degraded' },
+  offline: { color: 'rgb(var(--crit))', bgColor: 'rgb(var(--crit) / 0.12)', label: 'Offline' },
+  unknown: { color: 'rgb(var(--text-muted))', bgColor: 'rgb(var(--text-muted) / 0.12)', label: 'Unknown' },
+  stale: { color: 'rgb(var(--text-muted))', bgColor: 'rgb(var(--text-muted) / 0.12)', label: 'Stale' },
 };
 
 export function getStatusMeta(status: InfraStatus): StatusMeta {

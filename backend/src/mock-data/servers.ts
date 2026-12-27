@@ -1,3 +1,4 @@
+import { config } from '../config';
 import type { ServerSpec } from '../types';
 
 /** Deterministic FNV-1a hash so generated UUIDs are stable across restarts. */
@@ -745,6 +746,12 @@ export const SERVER_SPECS: ServerSpec[] = [
     },
   },
 ];
+
+const plain = SERVER_SPECS.find((s) => s.id === 'util-debian01')!;
+for (let n = 1; SERVER_SPECS.length < config.demoHosts; n++) {
+  const id = `vm${String(n).padStart(3, '0')}`;
+  SERVER_SPECS.push({ ...plain, id, serverId: uuid(id), hostname: `${id}.lab`, name: id, ip: `10.0.${Math.floor(n / 250)}.${(n % 250) + 1}`, location: `pve1 / VMID ${1000 + n}` });
+}
 
 export const DEFAULT_SERVER = 'pve0';
 

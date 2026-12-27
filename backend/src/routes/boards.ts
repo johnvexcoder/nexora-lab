@@ -8,8 +8,9 @@ import { boardsOn, createWall, deleteWall, getWall, listWalls, noteSeen, renewTo
 import { config } from '../config';
 import type { MetricsProvider } from '../providers/types';
 import { audit } from '../security/audit';
+import { show, viewOf } from '../security/view';
 import { requireAuth, requireAuthOrGuest, requirePermission } from '../security/middleware';
-import { roleHasPermission } from '../security/permissions';
+import { can } from '../security/session';
 import { hit } from '../security/rateLimit';
 import { getUserById } from '../security/users';
 
@@ -36,7 +37,7 @@ function record(req: Request, action: string, target: string, details?: string):
   audit({ ts: Date.now(), userId: user.id, username: user.username, role: user.role, ip: req.ip, userAgent: req.headers['user-agent'], action, target, result: 'success', details });
 }
 
-const mayConfigure = (req: Request) => roleHasPermission(req.auth!.user.role, 'dashboard.configure');
+const mayConfigure = (req: Request) => can(req.auth, 'dashboard.configure');
 /** Somebody's own board, or a shared one for those who look after them. */
 const mayChange = (req: Request, b: StoredBoard) => (b.shared ? mayConfigure(req) : b.ownerId === req.auth!.user.id);
 const maySee = (req: Request, b: StoredBoard) => b.shared || b.ownerId === req.auth!.user.id;
@@ -48,9 +49,10 @@ export function createBoardsRouter(provider: MetricsProvider): Router {
   const router = Router();
 
   /** Hosts and containers to pick from, and how they are. */
-  router.get('/places', requireAuthOrGuest('servers.view', 'serverStatus'), (_req: Request, res: Response) => {
+  router.get('/places', requireAuthOrGuest('servers.view', 'serverStatus'), (req: Request, res: Response) => {
+    const view = viewOf({ signedIn: req.auth !== undefined, cookie: req.headers.cookie }, provider);
     res.json({
-      hosts: provider.getServers().map((s) => ({
+      hosts: provider.getServers().filter(view.sees).map((s) => show(s, view)).map((s) => ({
         key: s.agentHostId ?? s.spec.id, id: s.spec.id, name: s.spec.name, online: s.status !== 'offline',
         containers: (s.containers ?? []).map((c) => ({ name: c.name, running: c.running && s.status !== 'offline', image: c.image, ports: c.ports ?? [], health: c.health ?? '', project: c.composeProject ?? '' })),
       })),

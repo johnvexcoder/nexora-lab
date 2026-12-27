@@ -3,9 +3,10 @@ import { getDb } from '../db/database';
 import { getEncryptionKey } from '../security/secrets';
 import { decryptSecret, encryptSecret } from '../security/crypto';
 import { getBoolSetting } from '../security/settings';
+import { guardedRequest, whyNot } from '../security/outbound';
 
 export type IntegrationKind =
-  | 'uptime_kuma' | 'prometheus' | 'ai_assistant'
+  | 'uptime_kuma' | 'prometheus'
   // Notification channels: see alerts/channels.ts
   | 'telegram' | 'email' | 'ntfy' | 'gotify' | 'discord' | 'slack' | 'webhook';
 
@@ -58,7 +59,6 @@ export const INTEGRATION_SECRET_FIELDS: Record<IntegrationKind, string[]> = {
   slack: ['url'],
   webhook: ['signingKey', 'authorization'],
   prometheus: ['bearerToken'],
-  ai_assistant: ['apiKey'],
 };
 
 export function toPublic(row: IntegrationRow): IntegrationPublic {
@@ -152,9 +152,13 @@ export function updateIntegration(id: string, input: Partial<IntegrationInput>):
     sets.push('config = ?');
     params.push(Object.keys(input.config ?? {}).length ? JSON.stringify(input.config) : null);
   }
+  // A secret stays with the server it was given for: at another address, it has to be entered again
+  const before = (row.config ? JSON.parse(row.config) : {}) as Record<string, unknown>;
+  const moved = (input.kind !== undefined && input.kind !== row.kind) || (input.config !== undefined && serverOf(input.config) !== serverOf(before));
+  if (moved && input.secrets === undefined) input = { ...input, secrets: {} };
   if (input.secrets !== undefined) {
     // Fields left out keep what is stored; an empty one is removed
-    const { secrets, configured } = encryptSecrets(input.secrets, input.config ?? (row.config ? JSON.parse(row.config) : {}), row.secrets ? JSON.parse(row.secrets) : {});
+    const { secrets, configured } = encryptSecrets(input.secrets, input.config ?? before, moved ? {} : row.secrets ? JSON.parse(row.secrets) : {});
     sets.push('secrets = ?');
     params.push(secrets);
     sets.push('configured = ?');
@@ -165,6 +169,27 @@ export function updateIntegration(id: string, input: Partial<IntegrationInput>):
   params.push(row.enabled === 1 ? 'idle' : 'disabled', Date.now(), id);
   db.prepare(`UPDATE integrations SET ${sets.join(', ')} WHERE id = ?`).run(...params);
   return mask(getIntegration(id)!);
+}
+
+/** Which machine a configuration talks to. */
+function serverOf(config: Record<string, unknown>): string {
+  const address = String(config.url ?? config.apiUrl ?? config.server ?? config.host ?? '');
+  try {
+    return new URL(address).origin;
+  } catch {
+    return address;
+  }
+}
+
+/**
+ * Secrets that have to be entered again (or emptied) because the address has
+ * changed. Otherwise somebody could have a stored token sent to themselves.
+ */
+export function secretsToReenter(id: string, input: Partial<IntegrationInput>): string[] {
+  const row = getIntegration(id);
+  if (!row?.secrets || input.config === undefined) return [];
+  if (serverOf(input.config) === serverOf((row.config ? JSON.parse(row.config) : {}) as Record<string, unknown>)) return [];
+  return Object.keys(JSON.parse(row.secrets) as Record<string, string>).filter((field) => input.secrets?.[field] === undefined);
 }
 
 export function deleteIntegration(id: string): boolean {
@@ -189,40 +214,26 @@ function encryptSecrets(
 
 /** Feature-flag gating for integration endpoints. */
 export function integrationEnabledByFeature(kind: IntegrationKind): boolean {
-  const feature = { uptime_kuma: 'uptime_kuma_integration', prometheus: 'prometheus_integration', ai_assistant: 'ai_assistant' }[kind as string];
+  const feature = { uptime_kuma: 'uptime_kuma_integration', prometheus: 'prometheus_integration' }[kind as string];
   // Notification channels have a switch of their own
   return feature === undefined || getBoolSetting(`feature.${feature}`);
 }
 
-async function httpProbe(url: string, timeoutMs = 6000): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
-  let target: URL;
+async function httpProbe(raw: string): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
+  let url: URL;
   try {
-    target = new URL(url);
+    url = new URL(raw);
   } catch {
     return { ok: false, latencyMs: 0, error: 'invalid URL' };
   }
-  if (target.protocol !== 'http:' && target.protocol !== 'https:') {
-    return { ok: false, latencyMs: 0, error: 'URL must be http(s)' };
-  }
   const start = Date.now();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(target, {
-      method: 'GET',
-      signal: controller.signal,
-      redirect: 'follow',
-      headers: { accept: 'application/json, text/plain, */*' },
-    });
+    const { status } = await guardedRequest(url, { headers: { accept: 'application/json, text/plain, */*' }, timeoutMs: 6_000 });
     const latencyMs = Date.now() - start;
-    if (res.ok) return { ok: true, latencyMs };
-    return { ok: false, latencyMs, error: `HTTP ${res.status}` };
+    if (status >= 200 && status < 300) return { ok: true, latencyMs };
+    return { ok: false, latencyMs, error: status >= 300 && status < 400 ? `HTTP ${status}: it sends Nexora somewhere else. Enter that address directly.` : `HTTP ${status}` };
   } catch (err) {
-    const latencyMs = Date.now() - start;
-    const message = err instanceof Error ? (err.name === 'AbortError' ? 'timeout' : err.message) : 'request failed';
-    return { ok: false, latencyMs, error: message };
-  } finally {
-    clearTimeout(timer);
+    return { ok: false, latencyMs: Date.now() - start, error: whyNot(err, url.host) };
   }
 }
 
@@ -239,8 +250,6 @@ async function probeKind(kind: IntegrationKind, row: IntegrationRow): Promise<{ 
       const base = typeof config.url === 'string' ? config.url.replace(/\/$/, '') : '';
       return httpProbe(`${base}/api/v1/status`);
     }
-    case 'ai_assistant':
-      return { ok: false, latencyMs: 0, error: 'AI Assistant delivery is not implemented yet' };
     default:
       return { ok: false, latencyMs: 0, error: 'test notification channels under Alerts' };
   }

@@ -2,12 +2,13 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Mail, Plus, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react';
 import { endpoints } from '@/api/endpoints';
-import { Section, Row, SaveBar, useSave, humanError } from './shared';
+import { Section, Row, SaveBar, useSave, inWords } from './shared';
 import { Input, Field, Select, Toggle } from '@/components/ui/forms';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Modal, ConfirmModal } from '@/components/ui/Modal';
 import { useAuthStore } from '@/store/auth';
+import { useProven } from '@/hooks/useProven';
 import { relativeTime } from '@/lib/utils';
 import { cn } from '@/lib/utils';
 import type { PublicUser } from '@/types/auth';
@@ -34,6 +35,7 @@ interface EditForm {
   mustChangePassword: boolean;
   resetPassword: string;
   email: string;
+  withoutTwoFactor: boolean;
 }
 
 const EMPTY_CREATE: CreateForm = {
@@ -41,7 +43,7 @@ const EMPTY_CREATE: CreateForm = {
   name: '',
   password: '',
   role: 'VIEWER',
-  mustChangePassword: false,
+  mustChangePassword: true,
   email: '',
 };
 
@@ -49,6 +51,7 @@ export function UsersManager() {
   const me = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
   const save = useSave();
+  const { proven, dialog } = useProven('Accounts decide who can do what here');
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createForm, setCreateForm] = useState<CreateForm>(EMPTY_CREATE);
@@ -72,6 +75,8 @@ export function UsersManager() {
   });
 
   const users = data?.users ?? [];
+  // Somebody could otherwise make themself one
+  const roles = (data?.roles ?? []).filter((r) => r !== 'GUEST' && (r !== 'SUPER_ADMIN' || me?.role === 'SUPER_ADMIN'));
   const twoFactorMaster = settingsData?.settings?.['security.twoFactorEnabled'] === 'true';
 
   function invalidate() {
@@ -89,18 +94,18 @@ export function UsersManager() {
     setCreateError(null);
     await save.run(async () => {
       try {
-        await endpoints.admin.users.create({
+        await proven(() => endpoints.admin.users.create({
           username: createForm.username,
           name: createForm.name,
           password: createForm.password,
           role: createForm.role,
           mustChangePassword: createForm.mustChangePassword,
           email: createForm.email.trim() || undefined,
-        });
+        }));
         setCreateOpen(false);
         invalidate();
       } catch (err) {
-        setCreateError(err instanceof Error ? humanError(err.message) : 'Failed');
+        setCreateError(inWords(err));
         throw err;
       }
     });
@@ -114,6 +119,7 @@ export function UsersManager() {
       mustChangePassword: user.mustChangePassword,
       resetPassword: '',
       email: user.email ?? '',
+      withoutTwoFactor: false,
     });
     setEditingUser(user);
   }
@@ -137,11 +143,12 @@ export function UsersManager() {
           email: email || null,
         };
         if (editForm.resetPassword.trim()) patch.password = editForm.resetPassword;
-        await endpoints.admin.users.update(editingUser.id, patch);
+        if (editForm.withoutTwoFactor) patch.withoutTwoFactor = true;
+        await proven(() => endpoints.admin.users.update(editingUser.id, patch));
         setEditingUser(null);
         invalidate();
       } catch (err) {
-        setEditError(err instanceof Error ? humanError(err.message) : 'Failed');
+        setEditError(inWords(err));
         throw err;
       }
     });
@@ -151,11 +158,11 @@ export function UsersManager() {
     setDeleteError(null);
     await save.run(async () => {
       try {
-        await endpoints.admin.users.remove(user.id);
+        await proven(() => endpoints.admin.users.remove(user.id));
         setConfirmDelete(null);
         invalidate();
       } catch (err) {
-        setDeleteError(err instanceof Error ? humanError(err.message) : 'Failed');
+        setDeleteError(inWords(err));
         throw err;
       }
     });
@@ -208,7 +215,8 @@ export function UsersManager() {
                             <span className="truncate font-medium text-text-primary">{user.username}</span>
                             {isSelf && <Badge tone="info">you</Badge>}
                             {user.disabled && <Badge tone="crit">disabled</Badge>}
-                            {user.mustChangePassword && <Badge tone="warn">must change pw</Badge>}
+                            {user.mustChangePassword && <Badge tone="warn">needs a new password</Badge>}
+                            {!user.hasPassword && <Badge tone="neutral">single sign-on</Badge>}
                           </div>
                           {user.name && <div className="truncate text-xs text-text-muted">{user.name}</div>}
                         </div>
@@ -233,7 +241,7 @@ export function UsersManager() {
                           <span className="truncate max-w-[180px]">{user.email}</span>
                         </div>
                       ) : (
-                        <span className="text-xs text-text-muted/50">—</span>
+                        <span className="text-xs text-text-muted">—</span>
                       )}
                     </td>
                     <td data-label="Last login" className="py-2.5 pr-4 text-xs text-text-muted">
@@ -243,12 +251,14 @@ export function UsersManager() {
                       <div className="flex items-center gap-2">
                         {isSelf ? (
                           <span className="text-xs text-text-muted">manage in Account</span>
+                        ) : user.role === 'SUPER_ADMIN' && me?.role !== 'SUPER_ADMIN' ? (
+                          <span className="text-xs text-text-muted">only for super administrators</span>
                         ) : (
                           <>
                             <Button variant="ghost" size="sm" onClick={() => openEdit(user)}>
                               Edit
                             </Button>
-                            <Button variant="danger" size="sm" onClick={() => setConfirmDelete(user)}>
+                            <Button variant="danger" size="sm" aria-label={`Delete ${user.username}`} onClick={() => setConfirmDelete(user)}>
                               <Trash2 className="h-3.5 w-3.5" />
                             </Button>
                           </>
@@ -322,7 +332,7 @@ export function UsersManager() {
           </Field>
           <Field label="Role">
             <Select value={createForm.role} onChange={(e) => setCreateForm((f) => ({ ...f, role: e.target.value }))}>
-              {(data?.roles ?? []).filter((r) => r !== 'GUEST').map((role) => (
+              {roles.map((role) => (
                 <option key={role} value={role}>{role}</option>
               ))}
             </Select>
@@ -377,7 +387,7 @@ export function UsersManager() {
                   value={editForm.role}
                   onChange={(e) => setEditForm((f) => (f ? { ...f, role: e.target.value } : f))}
                 >
-                  {(data?.roles ?? []).filter((r) => r !== 'GUEST').map((role) => (
+                  {roles.map((role) => (
                     <option key={role} value={role}>{role}</option>
                   ))}
                 </Select>
@@ -396,17 +406,17 @@ export function UsersManager() {
               </div>
             </div>
 
-            <Field label="Reset password" hint="Leaving blank keeps the current password">
+            <Field label={editingUser?.hasPassword === false ? 'Give it a password' : 'New password'} hint="Leave empty to change nothing. Otherwise every session of this account ends, and a new password is asked for at the next sign-in.">
               <Input
                 type="password"
                 value={editForm.resetPassword}
-                onChange={(e) => setEditForm((f) => (f ? { ...f, resetPassword: e.target.value } : f))}
+                onChange={(e) => setEditForm((f) => (f ? { ...f, resetPassword: e.target.value, mustChangePassword: e.target.value !== '' || (editingUser?.mustChangePassword ?? false) } : f))}
                 placeholder="New temporary password"
                 autoComplete="new-password"
               />
             </Field>
 
-            <Field label="2FA & recovery email" hint="Used for email verification codes. Blank removes it.">
+            <Field label="Email" hint="For recovery codes, once a mail server is set up. Leave empty to remove it.">
               <Input
                 type="email"
                 value={editForm.email}
@@ -417,10 +427,17 @@ export function UsersManager() {
 
             <div className="flex items-start gap-2 rounded-xl border border-info/20 bg-info/5 px-4 py-3 text-xs text-text-secondary">
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-info" />
-              <span>
-                The user's own 2FA is managed from their Account tab. Email codes only work once SMTP is configured.
-              </span>
+              <span>A new password does not switch off two-factor sign-in. That takes its own switch, so nobody loses it by accident.</span>
             </div>
+
+            {editingUser?.twoFactorEnabled && (
+              <Toggle
+                label="Turn off two-factor sign-in"
+                description="For somebody who has lost their phone and the recovery codes. They can connect a new one afterwards."
+                checked={editForm.withoutTwoFactor}
+                onChange={(next) => setEditForm((f) => (f ? { ...f, withoutTwoFactor: next } : f))}
+              />
+            )}
 
             {editError && (
               <div className="rounded-xl border border-crit/25 bg-crit/10 px-4 py-2.5 text-xs text-crit">{editError}</div>
@@ -428,6 +445,8 @@ export function UsersManager() {
           </div>
         )}
       </Modal>
+
+      {dialog}
 
       {/* Delete user confirmation */}
       <ConfirmModal

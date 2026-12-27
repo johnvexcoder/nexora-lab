@@ -1,16 +1,16 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import type { Server as HttpServer } from 'node:http';
-import type { TelemetryBroadcaster } from '../providers/types';
+import type { MetricsProvider, TelemetryBroadcaster } from '../providers/types';
 import type { MetricSnapshot, Notification } from '../types';
-import { loadSessionByCookieHeader, type SessionUser } from '../security/session';
-import { getBoolSetting } from '../security/settings';
+import { can, loadSessionByCookieHeader, type AuthContext, type SessionUser } from '../security/session';
 import { config } from '../config';
 import { applySensorFlags } from '../security/features';
-import { guestScopeIncludes } from '../security/middleware';
+import { guestScopeIncludes, guestsWelcome } from '../security/middleware';
+import { showSnapshot, viewOf } from '../security/view';
 import { wallByCookie } from '../boards/walls';
 import { agentStreams, STREAM_PATH } from '../services/agentStream';
 import { handleTerminalUpgrade, TERMINAL_PATH } from '../operate/terminal';
-import { roleHasPermission } from '../security/permissions';
+import { authenticateHeader } from '../security/tokens';
 
 /**
  * Heartbeat tuning. The liveness check uses an APP-LEVEL ping/pong exchanged as
@@ -26,7 +26,12 @@ interface WsClient {
   lastActive: number;
   user: SessionUser | null;
   cookie: string | undefined;
+  /** An API token, for programs. */
+  authorization: string | undefined;
 }
+
+/** Who is there right now: sessions end, tokens get deleted, rights change. */
+const whoIs = (c: { cookie?: string; authorization?: string }): AuthContext | null => (c.authorization ? authenticateHeader(c.authorization) : loadSessionByCookieHeader(c.cookie));
 
 interface RequestWithAuth {
   auth?: SessionUser | null;
@@ -64,7 +69,7 @@ export interface WsHandles {
   broadcastBoardsChanged(): void;
 }
 
-export function attachWebSocket(httpServer: HttpServer, broadcaster: TelemetryBroadcaster): WsHandles {
+export function attachWebSocket(httpServer: HttpServer, broadcaster: TelemetryBroadcaster, provider?: MetricsProvider): WsHandles {
   // One upgrade router for all WebSocket endpoints: a ws server attached
   // with { server, path } rejects every upgrade for any other path.
   const wss = new WebSocketServer({
@@ -75,13 +80,14 @@ export function attachWebSocket(httpServer: HttpServer, broadcaster: TelemetryBr
       // Every WS connection must present a valid session cookie, or guest mode
       // must be enabled. Telemetry is only pushed to authenticated/guest feeds.
       const origin = info.req.headers.origin;
-      if (origin && !config.corsOrigin.split(',').map((value) => value.trim()).includes(origin)) {
+      if (origin && !config.origins.includes(origin)) {
         done(false, 403, 'origin_not_allowed');
         return;
       }
-      const ctx = loadSessionByCookieHeader(info.req.headers.cookie);
-      const guest = getBoolSetting('access.guest.enabled');
-      if (ctx || guest || wallByCookie(info.req.headers.cookie)) {
+      const { cookie, authorization } = info.req.headers;
+      const ctx = whoIs({ cookie, authorization });
+      const guest = guestsWelcome();
+      if (ctx || (!authorization && (guest || wallByCookie(cookie)))) {
         (info.req as RequestWithAuth).auth = ctx?.user ?? null;
         done(true);
         return;
@@ -100,7 +106,7 @@ export function attachWebSocket(httpServer: HttpServer, broadcaster: TelemetryBr
 
   wss.on('connection', (socket, request) => {
     const user = (request as RequestWithAuth).auth ?? null;
-    const client: WsClient = { socket, lastActive: Date.now(), user, cookie: request.headers.cookie };
+    const client: WsClient = { socket, lastActive: Date.now(), user, cookie: request.headers.cookie, authorization: request.headers.authorization };
     clients.add(client);
 
     socket.on('message', () => {
@@ -117,7 +123,7 @@ export function attachWebSocket(httpServer: HttpServer, broadcaster: TelemetryBr
   });
 
   broadcaster.onTick((snapshots: MetricSnapshot[]) => {
-    broadcast(clients, { type: 'telemetry', data: snapshots.map((s) => ({ ...s, sensors: applySensorFlags(s.sensors) })) });
+    broadcast(clients, { type: 'telemetry', data: snapshots.map((s) => ({ ...s, sensors: applySensorFlags(s.sensors) })) }, provider);
   });
 
   broadcaster.onNotifications((notifications: Notification[]) => {
@@ -153,15 +159,24 @@ function send(client: WsClient, message: PushMessage): void {
   }
 }
 
-function broadcast(clients: Set<WsClient>, message: PushMessage): void {
+/** What somebody without an account gets of the live feed. */
+function trimmed(data: MetricSnapshot[], cookie: string | undefined, provider: MetricsProvider | undefined): string {
+  if (!provider) return JSON.stringify({ type: 'telemetry', data: [] });
+  const view = viewOf({ signedIn: false, cookie }, provider);
+  const seen = new Set(provider.getServers().filter(view.sees).map((s) => s.spec.id));
+  return JSON.stringify({ type: 'telemetry', data: data.filter((m) => seen.has(m.serverId)).map((m) => showSnapshot(m, view)) });
+}
+
+function broadcast(clients: Set<WsClient>, message: PushMessage, provider?: MetricsProvider): void {
   const payload = JSON.stringify(message);
+  const others = new Map<string, string>();
   // Every role may see notifications; guests only when their scope says so
   const membersOnly = (message.type === 'notifications' || message.type === 'alerts') && !guestScopeIncludes('notifications');
   for (const client of clients) {
-    const session = loadSessionByCookieHeader(client.cookie);
+    const session = whoIs(client);
     // Somebody who signs out doesn't turn into a screen or a guest
     const screen = !session && !client.user && wallByCookie(client.cookie) !== null;
-    if (!session && !screen && (client.user || !getBoolSetting('access.guest.enabled'))) {
+    if (!session && !screen && (client.user || !guestsWelcome())) {
       client.socket.close(1008, 'Session expired or revoked');
       clients.delete(client);
       continue;
@@ -169,14 +184,20 @@ function broadcast(clients: Set<WsClient>, message: PushMessage): void {
     // Screens are told that alerts changed, not what people are told about them
     if (membersOnly && !session && !(screen && message.type === 'alerts')) continue;
     if (message.type === 'boards' && !session && !screen) continue;
-    if (message.type === 'operate' && !(session && roleHasPermission(session.user.role, 'runbooks.view'))) continue;
+    if (message.type === 'operate' && !can(session, 'runbooks.view')) continue;
     if (client.socket.bufferedAmount > 1024 * 1024) {
       client.socket.terminate();
       clients.delete(client);
       continue;
     }
-    if (client.socket.readyState === WebSocket.OPEN) {
+    if (client.socket.readyState !== WebSocket.OPEN) continue;
+    if (session || message.type !== 'telemetry') {
       client.socket.send(payload);
+      continue;
     }
+    // All guests get the same, and each screen what is on its wall
+    const kind = screen ? (client.cookie ?? '') : '';
+    if (!others.has(kind)) others.set(kind, trimmed(message.data, screen ? client.cookie : undefined, provider));
+    client.socket.send(others.get(kind)!);
   }
 }

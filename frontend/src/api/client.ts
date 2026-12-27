@@ -1,4 +1,4 @@
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL ?? '/api';
+const BACKEND_URL = import.meta.env?.VITE_BACKEND_URL ?? '/api';
 
 export class ApiError extends Error {
   constructor(
@@ -53,6 +53,23 @@ const request = async <T>(path: string, init?: RequestInit): Promise<T> => (awai
 export const api = {
   get: <T>(path: string) => request<T>(path),
   text: async (path: string) => (await send(path)).text(),
+  /** Server-sent events that answer a POST, one after the other as they come. */
+  stream: async function* <T>(path: string, body: unknown, signal?: AbortSignal): AsyncGenerator<T> {
+    const res = await send(path, { method: 'POST', body: JSON.stringify(body), signal });
+    const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let rest = '';
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        const blocks = (rest + value).split('\n\n');
+        rest = blocks.pop()!;
+        for (const block of blocks) if (block.startsWith('data: ')) yield JSON.parse(block.slice(6)) as T;
+      }
+    } finally {
+      void reader.cancel().catch(() => undefined);
+    }
+  },
   post: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }),
   put: <T>(path: string, body?: unknown) =>

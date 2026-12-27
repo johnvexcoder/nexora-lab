@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Columns3, LayoutGrid, ListTree, Rows3, Search, ServerOff, X } from 'lucide-react';
+import { Columns3, LayoutGrid, ListTree, MapPin, Rows3, Search, X } from 'lucide-react';
 import type { VisibilityState } from '@tanstack/react-table';
 import { useTelemetry } from '@/hooks/useTelemetry';
 import { useClusters } from '@/hooks/useQueries';
@@ -10,10 +10,17 @@ import { ServerCard } from '@/components/server/ServerCard';
 import { ProviderDiagnosticsBanner } from '@/components/provider/ProviderDiagnosticsBanner';
 import { HostTable, HOST_COLUMNS } from '@/components/fleet/HostTable';
 import { HostList } from '@/components/fleet/HostList';
+import { SiteCards } from '@/components/fleet/SiteCards';
+import { SitesDialog } from '@/components/fleet/SitesDialog';
+import { useSites } from '@/hooks/useSites';
+import { hostsAt } from '@/lib/sites';
+import { useAuthStore } from '@/store/auth';
 import { PageHeader, Panel } from '@/components/mission/Panel';
 import { StatusBar } from '@/components/mission/Meter';
+import { Button } from '@/components/ui/Button';
 import { Skeleton, StatusDot } from '@/components/ui/Status';
-import { EmptyState, ErrorState, ForbiddenState } from '@/components/ui/StateViews';
+import { ErrorState, ForbiddenState } from '@/components/ui/StateViews';
+import { NoHosts } from '@/components/fleet/NoHosts';
 import { Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger, Segmented, Tooltip } from '@/components/ui/primitives';
 import { distroLabel } from '@/lib/distro';
 import { attentionFor, toHostRows, type HostRow } from '@/lib/fleetModel';
@@ -73,6 +80,10 @@ function matchesStatus(r: HostRow, s: StatusFilter): boolean {
 export default function ServersPage() {
   const { servers, loading, error, refetch, isRefetching } = useTelemetry();
   const { clusters } = useClusters();
+  const { data: sites } = useSites();
+  const mayManage = useAuthStore((s) => s.has('servers.manage'));
+  const maySetUp = useAuthStore((s) => s.has('settings.view'));
+  const [managing, setManaging] = useState(false);
   const desktop = useMediaQuery('(min-width: 768px)');
   const [params, setParams] = useSearchParams();
   const [columns, setColumns] = useState<VisibilityState>(loadColumns);
@@ -81,6 +92,7 @@ export default function ServersPage() {
   const q = params.get('q') ?? '';
   const type = (TYPE_FILTERS.some((f) => f.id === params.get('type')) ? params.get('type') : 'all') as TypeFilter;
   const status = (STATUS_FILTERS.some((f) => f.id === params.get('status')) ? params.get('status') : 'all') as StatusFilter;
+  const site = params.get('site');
   const view = params.get('view') === 'cards' ? 'cards' : 'table';
   const tree = params.get('group') !== 'flat';
 
@@ -100,7 +112,8 @@ export default function ServersPage() {
     localStorage.setItem(COLUMNS_KEY, JSON.stringify(columns));
   }, [columns]);
 
-  const rows = useMemo(() => toHostRows(servers), [servers]);
+  const here = useMemo(() => hostsAt(sites, site), [sites, site]);
+  const rows = useMemo(() => toHostRows(servers).filter((r) => !here || here.has(r.id)), [servers, here]);
   const serverById = useMemo(() => new Map(servers.map((s) => [s.spec.id, s])), [servers]);
   const typeCounts = useMemo(() => {
     const counts = new Map<TypeFilter, number>();
@@ -142,12 +155,19 @@ export default function ServersPage() {
       <PageHeader
         title="Fleet"
         actions={
-          <Link
-            to="/settings?tab=agents"
-            className="inline-flex h-8 items-center rounded-lg bg-accent px-3 text-xs font-medium text-on-accent transition-opacity hover:opacity-90 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-base"
-          >
-            Add host
-          </Link>
+          <>
+          {mayManage && (
+            <Button variant="outline" icon={<MapPin />} onClick={() => setManaging(true)}>Sites</Button>
+          )}
+          {maySetUp && (
+            <Link
+              to="/settings?tab=agents"
+              className="inline-flex h-8 items-center rounded-lg bg-accent px-3 text-xs font-medium text-on-accent transition-opacity hover:opacity-90 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-base"
+            >
+              Add host
+            </Link>
+          )}
+          </>
         }
       >
         {loading && rows.length === 0 ? (
@@ -173,7 +193,18 @@ export default function ServersPage() {
 
       <ProviderDiagnosticsBanner />
 
-      {clusters.length > 0 && (
+      <SiteCards
+        selected={here && site ? site : undefined}
+        linkTo={(to) => {
+          const next = new URLSearchParams(params);
+          if (to) next.set('site', to);
+          else next.delete('site');
+          return `?${next}`;
+        }}
+      />
+      {managing && <SitesDialog onClose={() => setManaging(false)} />}
+
+      {clusters.length > 0 && !here && (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {clusters.map((c) => (
             <div key={c.id} className="card flex items-center gap-3 px-4 py-3">
@@ -333,7 +364,7 @@ export default function ServersPage() {
                       </MenuRadioItem>
                     ))}
                   </MenuRadioGroup>
-                  {(q || type !== 'all' || status !== 'all') && (
+                  {(q || type !== 'all' || status !== 'all' || site) && (
                     <>
                       <MenuSeparator />
                       <MenuItem onSelect={() => setParams({}, { replace: true })}>Clear all filters</MenuItem>
@@ -388,19 +419,7 @@ export default function ServersPage() {
       )}
 
       {rows.length === 0 && !loading && !forbidden && !backendDown && (
-        <EmptyState
-          title="No hosts yet"
-          copy="Install the Nexora agent on a machine, or connect a Proxmox or Docker provider, and it will appear here within a few seconds."
-          icon={<ServerOff className="h-6 w-6" aria-hidden="true" />}
-          action={
-            <Link
-              to="/settings?tab=agents"
-              className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-surface-border bg-surface px-3.5 text-xs font-medium text-text-secondary transition-colors hover:text-text-primary"
-            >
-              Set up an agent
-            </Link>
-          }
-        />
+        <NoHosts />
       )}
     </div>
   );

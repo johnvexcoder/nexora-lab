@@ -11,6 +11,8 @@ export interface NavItem {
   hint: string;
   /** Left out for people without it. */
   permission?: string;
+  /** Shown to visitors without an account if one of these is shared with them. Without it, never. */
+  shared?: string[];
 }
 
 export interface NavGroup {
@@ -23,18 +25,18 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: 'Monitor',
     items: [
-      { to: '/', label: 'Overview', icon: LayoutDashboard, chord: 'o', end: true, hint: 'Fleet health at a glance' },
+      { to: '/', label: 'Overview', icon: LayoutDashboard, chord: 'o', end: true, hint: 'Fleet health at a glance', shared: ['serverStatus'] },
       { to: '/boards', label: 'Dashboards', icon: LayoutGrid, chord: 'd', hint: 'Boards you put together, wallboards and the status page', permission: 'dashboard.view' },
-      { to: '/servers', label: 'Fleet', icon: Server, chord: 'f', hint: 'Hosts, hypervisors and appliances' },
-      { to: '/workloads', label: 'Workloads', icon: Boxes, chord: 'w', hint: 'VMs, LXC and containers' },
-      { to: '/explore', label: 'Metrics', icon: ChartLine, chord: 'm', hint: 'Compare hosts over time' },
-      { to: '/logs', label: 'Logs', icon: ScrollText, chord: 'l', hint: 'Search hosts and containers, live' },
-      { to: '/network', label: 'Topology', icon: Network, chord: 't', hint: 'Live network map' },
+      { to: '/servers', label: 'Fleet', icon: Server, chord: 'f', hint: 'Hosts, hypervisors and appliances', shared: ['serverStatus'] },
+      { to: '/workloads', label: 'Workloads', icon: Boxes, chord: 'w', hint: 'VMs, LXC and containers', shared: ['vms', 'containers'] },
+      { to: '/explore', label: 'Metrics', icon: ChartLine, chord: 'm', hint: 'Compare hosts over time', shared: ['cpu', 'ram', 'storage', 'temp'] },
+      { to: '/logs', label: 'Logs', icon: ScrollText, chord: 'l', hint: 'Search hosts and containers, live', shared: ['logs'] },
+      { to: '/network', label: 'Topology', icon: Network, chord: 't', hint: 'Live network map', shared: ['ipAddresses'] },
     ],
   },
   {
     label: 'Respond',
-    items: [{ to: '/alerts', label: 'Alerts', icon: BellRing, chord: 'a', hint: 'Incidents, rules, silences and channels' }],
+    items: [{ to: '/alerts', label: 'Alerts', icon: BellRing, chord: 'a', hint: 'Incidents, rules, silences and channels', shared: ['notifications'] }],
   },
   {
     label: 'Operate',
@@ -49,6 +51,10 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [{ to: '/settings', label: 'Settings', icon: Settings, chord: 's', hint: 'Agents, users, integrations, backups' }],
   },
 ];
+
+/** `scopes`: what visitors get to see, or null for somebody who is signed in. */
+export const isOffered = (item: NavItem, has: (permission: string) => boolean, scopes: string[] | null): boolean =>
+  scopes ? (item.shared?.some((s) => scopes.includes(s)) ?? false) : !item.permission || has(item.permission);
 
 export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
 

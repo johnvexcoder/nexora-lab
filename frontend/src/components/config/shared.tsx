@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { Check, Loader2 } from 'lucide-react';
+import { ApiError } from '@/api/client';
 import { cn } from '@/lib/utils';
 
 export function Section({
@@ -46,7 +47,7 @@ export function Row({
 }: {
   label: string;
   description?: string;
-  children: React.ReactNode;
+  children?: React.ReactNode;
 }) {
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-surface-border/70 bg-surface-input px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
@@ -54,7 +55,7 @@ export function Row({
         <div className="text-sm font-medium text-text-primary">{label}</div>
         {description && <div className="mt-0.5 text-xs text-text-muted">{description}</div>}
       </div>
-      <div className="flex flex-wrap shrink-0 items-center justify-end gap-3">{children}</div>
+      {children && <div className="flex flex-wrap shrink-0 items-center justify-end gap-3">{children}</div>}
     </div>
   );
 }
@@ -110,7 +111,7 @@ export function useSave() {
       timer.current = setTimeout(() => setSaved(false), 2000);
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Request failed');
+      setError(inWords(err));
       return false;
     } finally {
       setBusy(false);
@@ -118,6 +119,12 @@ export function useSave() {
   }
 
   return { busy, saved, error, run };
+}
+
+/** What went wrong, in the words of the server where it has some. */
+export function inWords(err: unknown): string {
+  if (err instanceof ApiError) return err.detail ?? humanError(err.message);
+  return err instanceof Error ? humanError(err.message) : 'That did not work. Try again.';
 }
 
 /** Maps backend error codes to human-friendly text. */
@@ -138,7 +145,9 @@ export function humanError(code: string): string {
     cannot_modify_self: 'You cannot modify your own account from here.',
     cannot_delete_self: 'You cannot delete your own account.',
     last_super_admin: 'The last super admin cannot be removed or demoted.',
-    invalid_2fa: 'That code was rejected.',
+    invalid_2fa: 'That code is not right. Check that the clocks of your phone and the server agree.',
+    invalid_email: 'That is not an email address.',
+    demo_mode_restricted: 'That is switched off in the demo.',
     feature_disabled: 'Two-factor is disabled system-wide.',
     current_password_incorrect: 'The current password is incorrect.',
     'feature unsupported': 'That feature is not supported yet.',

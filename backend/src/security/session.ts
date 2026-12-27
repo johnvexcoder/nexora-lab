@@ -1,8 +1,11 @@
 import type { Request, Response, NextFunction } from 'express';
+import type { Scope } from '../api/catalog';
 import { getDb } from '../db/database';
 import { createSessionToken, sha256 } from './crypto';
+import { roleHasPermission, type Permission, type Role } from './permissions';
 import { getIntSetting } from './settings';
 import { config } from '../config';
+import { deviceLabel } from './device';
 
 export const SESSION_COOKIE = 'homelab_session';
 
@@ -13,7 +16,7 @@ export interface SessionUser {
   id: string;
   username: string;
   name: string;
-  role: import('./permissions').Role;
+  role: Role;
   twoFactorEnabled: boolean;
   disabled: boolean;
   mustChangePassword: boolean;
@@ -22,6 +25,14 @@ export interface SessionUser {
 export interface AuthContext {
   user: SessionUser;
   sessionId: string;
+  /** Set when a program signed in with an API token (tokens.ts), and what that token allows. */
+  token?: { id: string; name: string; scopes: Scope[]; permissions: ReadonlySet<Permission> };
+}
+
+/** Whether someone may do something. Everything that asks goes through here, or a token could do more than it says. */
+export function can(auth: AuthContext | null | undefined, permission: Permission): boolean {
+  if (!auth || !roleHasPermission(auth.user.role, permission)) return false;
+  return !auth.token || auth.token.permissions.has(permission);
 }
 
 declare global {
@@ -32,12 +43,6 @@ declare global {
       cookies?: Record<string, string>;
     }
   }
-}
-
-function ipOf(req: Request): string {
-  const xff = req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.length > 0) return xff.split(',')[0].trim();
-  return req.ip ?? '';
 }
 
 export function createSession(userId: string, req: Request): { token: string; expiresAt: number; maxAgeMs: number } {
@@ -51,7 +56,7 @@ export function createSession(userId: string, req: Request): { token: string; ex
   db.prepare(
     `INSERT INTO sessions (id, token_hash, user_id, ip, user_agent, created_at, last_active_at, expires_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(id, id, userId, ipOf(req), (req.headers['user-agent'] ?? '').slice(0, 300), Date.now(), Date.now(), expiresAt);
+  ).run(id, id, userId, req.ip ?? '', (req.headers['user-agent'] ?? '').slice(0, 300), Date.now(), Date.now(), expiresAt);
 
   // Enforce a sane cap per user (revoke oldest).
   const excess = db
@@ -77,10 +82,10 @@ export function setSessionCookie(res: Response, token: string, maxAgeMs: number)
 }
 
 export function clearSessionCookie(res: Response): void {
-  res.clearCookie(SESSION_COOKIE, { httpOnly: true, sameSite: 'lax', path: '/' });
+  res.clearCookie(SESSION_COOKIE, { httpOnly: true, sameSite: 'lax', secure: config.cookieSecure, path: '/' });
 }
 
-function fetchUser(userId: string): SessionUser | null {
+export function sessionUser(userId: string): SessionUser | null {
   const row = getDb().prepare('SELECT * FROM users WHERE id = ?').get(userId) as
     | (Omit<SessionUser, 'twoFactorEnabled' | 'disabled' | 'mustChangePassword'> & {
         two_factor_enabled: number;
@@ -119,7 +124,8 @@ function parseCookies(header: string | undefined): Record<string, string> {
 
 function loadSession(req: Request): AuthContext | null {
   const cookies = req.cookies ?? parseCookies(req.headers.cookie);
-  return loadSessionByCookies(cookies);
+  // The pages for signing in, out and changing the password
+  return req.originalUrl.startsWith('/api/auth/') ? anySession(cookies) : loadSessionByCookies(cookies);
 }
 
 /** Load a session directly from a Cookie header (used by the WS upgrade). */
@@ -127,19 +133,27 @@ export function loadSessionByCookieHeader(cookieHeader: string | undefined): Aut
   return loadSessionByCookies(parseCookies(cookieHeader));
 }
 
+/** Null also for somebody who has to choose a new password first: until then they can do nothing else. */
 function loadSessionByCookies(cookies: Record<string, string>): AuthContext | null {
+  const auth = anySession(cookies);
+  return auth?.user.mustChangePassword ? null : auth;
+}
+
+function anySession(cookies: Record<string, string>): AuthContext | null {
   const token = cookies[SESSION_COOKIE];
   if (typeof token !== 'string' || token.length < 32) return null;
   const id = sha256(token);
   const row = getDb().prepare('SELECT * FROM sessions WHERE token_hash = ?').get(id) as
-    | { id: string; user_id: string; expires_at: number; revoked: number }
+    | { id: string; user_id: string; created_at: number; expires_at: number; revoked: number }
     | undefined;
   if (!row) return null;
-  if (row.revoked === 1 || row.expires_at < Date.now()) {
+  // However busy a session is, some day it ends
+  const oldest = Date.now() - Math.max(1, getIntSetting('security.absoluteSessionHours', 168)) * 3_600_000;
+  if (row.revoked === 1 || row.expires_at < Date.now() || row.created_at < oldest) {
     getDb().prepare('DELETE FROM sessions WHERE token_hash = ?').run(id);
     return null;
   }
-  const user = fetchUser(row.user_id);
+  const user = sessionUser(row.user_id);
   if (!user || user.disabled) return null;
 
   // Sliding expiry: refresh last_active and expiry when >1/3 of TTL elapsed.
@@ -170,10 +184,15 @@ export function stepUpUntil(sessionId: string, now = Date.now()): number | null 
   return until > now ? until : null;
 }
 
+/** Who is signed in, without an answer when nobody is. */
+export const loadSessionQuietly = (req: Request): AuthContext | null => (req.auth?.token ? null : loadSession(req));
+
 export function authenticate(_req: Request, res: Response, next: NextFunction): void {
+  if (_req.auth?.token) return next();
   const ctx = loadSession(_req);
   if (!ctx) {
-    res.status(401).json({ error: 'unauthorized' });
+    if (anySession(_req.cookies ?? {})) res.status(403).json({ error: 'password_change_required', message: 'Choose a new password first.' });
+    else res.status(401).json({ error: 'unauthorized' });
     return;
   }
   _req.auth = ctx;
@@ -181,11 +200,14 @@ export function authenticate(_req: Request, res: Response, next: NextFunction): 
 }
 
 export function optionalAuth(req: Request, _res: Response, next: NextFunction): void {
+  if (req.auth?.token) return next();
   req.auth = loadSession(req) ?? undefined;
   next();
 }
 
+/** Signing a device out also ends its notifications. A session that just runs out does not. */
 export function revokeSession(sessionId: string): void {
+  getDb().prepare('DELETE FROM push_devices WHERE session_id = ?').run(sessionId);
   getDb().prepare('UPDATE sessions SET revoked = 1 WHERE id = ?').run(sessionId);
 }
 
@@ -194,10 +216,12 @@ export function revokeSessionByUser(userId: string, sessionId: string): boolean 
   const res = getDb()
     .prepare('UPDATE sessions SET revoked = 1 WHERE id = ? AND user_id = ?')
     .run(sessionId, userId);
+  if (res.changes > 0) getDb().prepare('DELETE FROM push_devices WHERE session_id = ?').run(sessionId);
   return res.changes > 0;
 }
 
 export function revokeAllSessionsForUser(userId: string, exceptSessionId?: string): number {
+  getDb().prepare('DELETE FROM push_devices WHERE user_id = ? AND session_id != ?').run(userId, exceptSessionId ?? '');
   const res = getDb()
     .prepare('UPDATE sessions SET revoked = 1 WHERE user_id = ? AND revoked = 0 AND id != ?')
     .run(userId, exceptSessionId ?? '');
@@ -206,19 +230,17 @@ export function revokeAllSessionsForUser(userId: string, exceptSessionId?: strin
 
 /** Emergency lock: revoke every session except the requester's. */
 export function revokeAllSessions(exceptSessionId?: string): number {
+  getDb().prepare('DELETE FROM push_devices WHERE session_id != ?').run(exceptSessionId ?? '');
   const res = getDb()
     .prepare('UPDATE sessions SET revoked = 1 WHERE revoked = 0 AND id != ?')
     .run(exceptSessionId ?? '');
   return res.changes;
 }
 
-export function listSessionsForUser(userId: string, exceptSessionId?: string): unknown[] {
-  return getDb()
-    .prepare(
-      `SELECT id, ip, user_agent, created_at, last_active_at, expires_at, revoked
-       FROM sessions WHERE user_id = ? AND id != ? ORDER BY last_active_at DESC`,
-    )
-    .all(userId, exceptSessionId ?? '');
+/** Where else somebody is signed in right now. */
+export function listSessionsForUser(userId: string, exceptSessionId?: string) {
+  const rows = getDb()
+    .prepare('SELECT id, ip, user_agent, created_at, last_active_at, expires_at FROM sessions WHERE user_id = ? AND id != ? AND revoked = 0 AND expires_at > ? ORDER BY last_active_at DESC')
+    .all(userId, exceptSessionId ?? '', Date.now()) as Array<{ id: string; ip: string | null; user_agent: string | null; created_at: number; last_active_at: number; expires_at: number }>;
+  return rows.map(({ user_agent, ...session }) => ({ ...session, device: deviceLabel(user_agent ?? undefined) }));
 }
-
-export { ipOf };

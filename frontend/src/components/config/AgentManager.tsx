@@ -52,6 +52,8 @@ interface Agent {
   containers_json: string;
   status: string;
   last_report_at: number | null;
+  /** A place another agent holds already. */
+  claims?: { name: string; heldBy: string } | null;
   created_at: number;
   cert_fingerprint: string | null;
   cert_expires_at: number | null;
@@ -314,7 +316,7 @@ export function AgentManager() {
           <Button variant="outline" size="sm" onClick={() => openInstallGuide(null)}>
             <BookOpen className="h-3.5 w-3.5" /> Installation Guide
           </Button>
-          <Button variant="ghost" size="sm" onClick={() => void fetchAgents()}>
+          <Button variant="ghost" size="sm" aria-label="Refresh" onClick={() => void fetchAgents()}>
             <RefreshCw className="h-3.5 w-3.5" />
           </Button>
           <Button size="sm" onClick={() => setShowCreate(true)}>
@@ -409,7 +411,7 @@ export function AgentManager() {
                   </Button>
                 </div>
               </div>
-              <button onClick={() => setJustCreated(null)} className="text-text-muted hover:text-text-primary">
+              <button type="button" aria-label="Close" onClick={() => setJustCreated(null)} className="text-text-muted hover:text-text-primary">
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -482,6 +484,11 @@ export function AgentManager() {
                         </span>
                       </div>
                       <SecurityBadges agent={agent} />
+                      {agent.claims && (
+                        <p className="mt-2 max-w-xl rounded-lg border border-warn/30 bg-warn/5 px-3 py-2 text-xs leading-relaxed text-text-secondary">
+                          It says it runs on {agent.claims.name}, which belongs to {agent.claims.heldBy} already, so Nexora shows it on its own. If you set up that host again, remove {agent.claims.heldBy}. If not, find out why.
+                        </p>
+                      )}
                       {agent.status === 'online' && (
                         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-text-secondary">
                           <span>CPU {agent.cpu_usage.toFixed(1)}%</span>
@@ -571,7 +578,7 @@ export function AgentManager() {
             : pending?.kind === 'rotate-key' ? 'The current key stops working immediately, and so does a certificate the agent obtained with it (enrolled certificates stay). You will need to put the new key on the host.'
               : pending?.kind === 'rotate-cert' ? 'The agent generates a new key pair and fetches a new certificate. Its current certificate stays valid until the new one is first used.'
                 : pending?.kind === 'require-mtls' && pending.required ? 'Requests that carry only the API key will be refused. If the host can\'t reach the mTLS listener, it will stop reporting.'
-                  : 'The agent may fall back to its API key when the mTLS listener is unreachable.'
+                  : 'An agent that can’t reach the mTLS listener may use its API key. Over plain HTTP it stops doing that once mTLS has worked.'
         }
         confirmLabel={
           pending?.kind === 'delete' ? 'Delete' : pending?.kind === 'rotate-key' ? 'Rotate key' : pending?.kind === 'rotate-cert' ? 'Rotate certificate' : pending?.kind === 'require-mtls' && pending.required ? 'Require mTLS' : 'Allow API key'
@@ -659,7 +666,7 @@ export function AgentManager() {
                     }
                   </p>
                 </div>
-                <button onClick={() => setShowInstallGuide(false)} className="text-text-muted hover:text-text-primary">
+                <button type="button" aria-label="Close" onClick={() => setShowInstallGuide(false)} className="text-text-muted hover:text-text-primary">
                   <X className="h-4 w-4" />
                 </button>
               </div>
@@ -702,9 +709,9 @@ DASHBOARD_URL=https://YOUR_DASHBOARD/api docker compose up -d --build`}</CodeBlo
                   ) : (
                     <>
                       <CodeBlock>{`curl -fsSL https://github.com/johnvexcoder/nexora-agent/releases/latest/download/get.sh \
-  | sudo NEXORA_ENROLL_TOKEN=nxe_YOUR_TOKEN sh -s -- --dashboard-url https://YOUR_DASHBOARD/api`}</CodeBlock>
+  | sudo sh -s -- --dashboard-url https://YOUR_DASHBOARD/api`}</CodeBlock>
                       <p className="text-xs text-text-muted">
-                        The token panel fills in this command for you. On a plain-HTTP LAN dashboard add <code>--allow-insecure-http</code>.
+                        It asks for the token. The token panel shows this command with your address. On a plain-HTTP LAN dashboard add <code>--allow-insecure-http</code>.
                         {installTab === 'proxmox' && ' On Proxmox VE, run it on the node itself to report VMs and containers.'}
                       </p>
                     </>
@@ -713,7 +720,8 @@ DASHBOARD_URL=https://YOUR_DASHBOARD/api docker compose up -d --build`}</CodeBlo
                 <InstallStep num={3} title="Open the mTLS port">
                   <p className="text-xs text-text-muted">
                     Agents prefer the mTLS listener (port 4443 by default; publish it with AGENT_TLS_BIND_ADDRESS). If it can't be
-                    reached they fall back to the API key, so enrollment still works.
+                    reached they use the API key, so enrollment still works. Once mTLS has worked they don't go back to the key over
+                    plain HTTP, so keep the port open.
                   </p>
                 </InstallStep>
                 <InstallStep num={4} title="Verify">

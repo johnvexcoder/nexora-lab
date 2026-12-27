@@ -14,6 +14,7 @@ import {
   Rows3,
   Search,
   Settings,
+  Sparkles,
   Sun,
   UserRound,
 } from 'lucide-react';
@@ -38,7 +39,9 @@ import {
 } from '@/components/ui/primitives';
 import { endpoints } from '@/api/endpoints';
 import { getWsState, retryWsNow } from '@/api/ws';
+import { useCopilotOffer } from '@/hooks/useCopilot';
 import { useClock } from '@/hooks/useClock';
+import { useVisitorScopes } from '@/hooks/useNavigation';
 import { useNotifications } from '@/hooks/useNotifications';
 import { useTelemetry } from '@/hooks/useTelemetry';
 import { notificationPath } from '@/lib/alerts';
@@ -46,6 +49,7 @@ import { SEVERITY_META } from '@/lib/constants';
 import { routeShowsTimeRange, sectionFor } from '@/lib/navigation';
 import { cn, formatClock } from '@/lib/utils';
 import { useAuthStore } from '@/store/auth';
+import { useCopilotStore } from '@/store/copilot';
 import { useNotificationStore } from '@/store/notifications';
 import { useTheme, type ThemeAppearance, type ThemeDensity } from '@/store/theme';
 import { useTimeRange } from '@/store/timeRange';
@@ -64,6 +68,12 @@ function useHealth() {
 
 /* ── Breadcrumb ─────────────────────────────────────────────────────── */
 
+/** Pages without an entry of their own in the sidebar, and where they belong. */
+const UNDER: Array<{ path: string; parent: string; to: string; label: string }> = [
+  { path: '/digest', parent: 'Alerts', to: '/alerts', label: 'Daily digest' },
+  { path: '/docs/api', parent: 'Settings', to: '/settings?tab=api', label: 'API' },
+];
+
 function Breadcrumb() {
   const { pathname } = useLocation();
   const { servers } = useTelemetry();
@@ -71,21 +81,24 @@ function Breadcrumb() {
   const hostId = pathname.match(/^\/servers\/([^/]+)$/)?.[1];
   const host = hostId ? servers.find((s) => s.spec.id === decodeURIComponent(hostId)) : undefined;
 
+  const page = UNDER.find((u) => pathname === u.path || pathname.startsWith(`${u.path}/`));
+  const parent = page ? { to: page.to, label: page.parent } : section;
+  const here = page?.label ?? (hostId ? (host?.spec.name ?? decodeURIComponent(hostId)) : undefined);
+
   return (
     <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-1.5 text-[13px] md:flex">
-      {section && (
-        hostId ? (
-          <Link to={section.to} className="shrink-0 text-text-muted transition-colors hover:text-text-primary">
-            {section.label}
+      {parent &&
+        (here ? (
+          <Link to={parent.to} className="shrink-0 text-text-muted transition-colors hover:text-text-primary">
+            {parent.label}
           </Link>
         ) : (
-          <span className="shrink-0 font-medium text-text-primary">{section.label}</span>
-        )
-      )}
-      {hostId && (
+          <span className="shrink-0 font-medium text-text-primary">{parent.label}</span>
+        ))}
+      {here && (
         <>
           <ChevronRight className="size-3.5 shrink-0 text-text-faint" aria-hidden="true" />
-          <span className="truncate font-medium text-text-primary">{host?.spec.name ?? decodeURIComponent(hostId)}</span>
+          <span className="truncate font-medium text-text-primary">{here}</span>
         </>
       )}
     </nav>
@@ -96,6 +109,7 @@ function Breadcrumb() {
 
 function DemoChip() {
   const { data } = useHealth();
+  const maySetUp = useAuthStore((s) => s.has('settings.view'));
   if (!data?.mockMode) return null;
 
   return (
@@ -103,6 +117,7 @@ function DemoChip() {
       <PopoverTrigger asChild>
         <button
           type="button"
+          aria-label="Demo data"
           className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-info/30 bg-info/10 px-2 text-[11px] font-semibold text-info transition-colors hover:bg-info/15"
         >
           <FlaskConical className="size-3.5" />
@@ -119,14 +134,16 @@ function DemoChip() {
         <p className="mt-2 text-xs leading-relaxed text-text-secondary">
           To monitor your own lab, set <code className="rounded-sm bg-surface-input px-1 py-0.5 text-[11px]">MOCK_MODE=false</code> and pair an agent on each host.
         </p>
-        <PopoverClose asChild>
-          <Link
-            to="/settings?tab=agents"
-            className="mt-3 inline-flex h-7 items-center rounded-lg bg-accent px-2.5 text-xs font-medium text-on-accent transition-colors hover:bg-accent-hover"
-          >
-            Set up agents
-          </Link>
-        </PopoverClose>
+        {maySetUp && (
+          <PopoverClose asChild>
+            <Link
+              to="/settings?tab=agents"
+              className="mt-3 inline-flex h-7 items-center rounded-lg bg-accent px-2.5 text-xs font-medium text-on-accent transition-colors hover:bg-accent-hover"
+            >
+              Set up agents
+            </Link>
+          </PopoverClose>
+        )}
       </PopoverContent>
     </Popover>
   );
@@ -176,7 +193,7 @@ function ClockChip() {
 
 /* ── Time range ─────────────────────────────────────────────────────── */
 
-function TimeRangePicker() {
+function TimeRangePicker({ className }: { className: string }) {
   const { pathname } = useLocation();
   const range = useTimeRange((s) => s.range);
   const setRange = useTimeRange((s) => s.setRange);
@@ -185,13 +202,9 @@ function TimeRangePicker() {
   if (!visible) return null;
 
   return (
-    <Segmented<HistoryRange>
-      label="Time range"
-      value={range}
-      onValueChange={setRange}
-      options={ranges.map((r) => ({ value: r.value, label: r.label, title: r.long }))}
-      className="hidden sm:inline-flex"
-    />
+    <div className={className}>
+      <Segmented<HistoryRange> label="Time range" value={range} onValueChange={setRange} options={ranges.map((r) => ({ value: r.value, label: r.label, title: r.long }))} />
+    </div>
   );
 }
 
@@ -326,7 +339,7 @@ function UserMenu() {
         </MenuRadioGroup>
         <MenuSeparator />
         <MenuItem icon={<Keyboard />} shortcut="?" onSelect={() => setShortcutsOpen(true)}>Keyboard shortcuts</MenuItem>
-        <MenuItem icon={<Settings />} shortcut="G S" onSelect={() => navigate('/settings')}>Settings</MenuItem>
+        {signedIn && <MenuItem icon={<Settings />} shortcut="G S" onSelect={() => navigate('/settings')}>Settings</MenuItem>}
         <MenuSeparator />
         {signedIn ? (
           <MenuItem
@@ -340,10 +353,24 @@ function UserMenu() {
             Sign out
           </MenuItem>
         ) : (
-          <MenuItem icon={<LogIn />} onSelect={() => navigate('/settings?next=/settings')}>Sign in</MenuItem>
+          <MenuItem icon={<LogIn />} onSelect={() => navigate(`/login?${new URLSearchParams({ next: location.pathname + location.search })}`)}>Sign in</MenuItem>
         )}
       </MenuContent>
     </Menu>
+  );
+}
+
+function CopilotButton() {
+  const offered = useCopilotOffer();
+  const open = useCopilotStore((s) => s.open);
+  const toggle = useCopilotStore((s) => s.toggle);
+  if (!offered) return null;
+  return (
+    <Tooltip content="Ask the copilot" shortcut={[MOD_KEY, 'I']}>
+      <button type="button" onClick={toggle} aria-label="Copilot" aria-expanded={open} className={cn(ICON_BTN, open && 'bg-surface-hover text-accent')}>
+        <Sparkles className="size-4" />
+      </button>
+    </Tooltip>
   );
 }
 
@@ -352,8 +379,10 @@ function UserMenu() {
 export function Topbar() {
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const [dispatchModalOpen, setDispatchModalOpen] = useState(false);
+  const visiting = useVisitorScopes();
 
   return (
+    <>
     <header className="relative z-20 flex h-12 shrink-0 items-center gap-2 border-b border-surface-border bg-base/85 px-3 backdrop-blur-md sm:gap-3 sm:px-4">
       <BrandMark variant="core" className="h-6 w-6 lg:hidden" />
       <Breadcrumb />
@@ -373,21 +402,27 @@ export function Topbar() {
       </button>
 
       <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
-        <TimeRangePicker />
+        <TimeRangePicker className="hidden md:block" />
         <DemoChip />
         <ConnectionStatus />
         <ClockChip />
         <div className="mx-1 hidden h-5 w-px bg-surface-border sm:block" aria-hidden="true" />
-        <Tooltip content="New note or issue">
-          <button type="button" onClick={() => setDispatchModalOpen(true)} className={cn(ICON_BTN, 'hidden sm:flex')} aria-label="New note or issue">
-            <Pencil className="size-4" />
-          </button>
-        </Tooltip>
-        <NotificationsPopover />
+        {!visiting && (
+          <Tooltip content="New note or issue">
+            <button type="button" onClick={() => setDispatchModalOpen(true)} className={cn(ICON_BTN, 'hidden sm:flex')} aria-label="New note or issue">
+              <Pencil className="size-4" />
+            </button>
+          </Tooltip>
+        )}
+        <CopilotButton />
+        {(!visiting || visiting.includes('notifications')) && <NotificationsPopover />}
         <UserMenu />
       </div>
 
       <DispatchModal open={dispatchModalOpen} onOpenChange={setDispatchModalOpen} />
     </header>
+    {/* No room for it above on a phone */}
+    <TimeRangePicker className="flex shrink-0 justify-center overflow-x-auto border-b border-surface-border bg-base/85 px-3 py-1.5 md:hidden" />
+    </>
   );
 }

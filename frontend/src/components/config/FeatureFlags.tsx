@@ -69,6 +69,7 @@ export function FeatureFlags() {
                     <p className="mt-1 text-xs leading-relaxed text-text-muted">{feature.description}</p>
                   </div>
                   <Toggle
+                    name={feature.label}
                     checked={feature.enabled}
                     onChange={() => void toggle(feature)}
                     disabled={!feature.supported}

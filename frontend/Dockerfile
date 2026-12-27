@@ -1,5 +1,6 @@
 # ---- Frontend build stage ----
-FROM node:24-alpine AS builder
+# What comes out is the same for every processor, so build it on the one at hand
+FROM --platform=$BUILDPLATFORM node:24-alpine AS builder
 WORKDIR /app
 ARG VITE_BACKEND_URL=/api
 ARG VITE_WS_URL=

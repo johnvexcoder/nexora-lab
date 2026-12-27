@@ -36,7 +36,7 @@ const provider = {
   getServers: () =>
     lab.map((h) => ({
       spec: { id: `id-${h.id}`, name: h.name ?? h.id, hostname: h.id, os: 'Debian', ip: '10.0.0.9', location: '', ramTotalGb: 16, diskTotalGb: 100, profile: { containers: 0 } },
-      agentHostId: h.id, status: h.status ?? 'online', containers: h.containers ?? [], sensors: [],
+      agentHostId: h.id, status: h.status ?? 'online', containers: h.containers ?? [], sensors: [], history: { cpu: [], ram: [], disk: [], temp: [], load: [], netUp: [], netDown: [], timestamps: [] },
     }) as unknown as ServerRuntime),
   getNetwork: () => ({ nodes: [], links: [] }),
   getClusters: () => [],

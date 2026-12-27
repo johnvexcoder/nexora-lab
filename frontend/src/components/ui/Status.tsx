@@ -47,6 +47,7 @@ export function SeverityDot({ severity }: { severity: Severity }) {
 export function Skeleton({ className }: { className?: string }) {
   return (
     <div
+      data-loading=""
       className={cn(
         'animate-pulse rounded-lg bg-surface-active/60',
         className,

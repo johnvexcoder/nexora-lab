@@ -58,9 +58,9 @@ export function useIncidentHistory(filter: Omit<IncidentFilter, 'status'>) {
   });
 }
 
-export function useIncident(id: number) {
+export function useIncident(id: number, wanted = true) {
   const who = useAuthStore((s) => s.status);
-  return useQuery({ queryKey: ['alerts', 'incident', id, who], queryFn: () => endpoints.alerts.incident(id), refetchInterval: poll, retry, enabled: who !== 'loading' });
+  return useQuery({ queryKey: ['alerts', 'incident', id, who], queryFn: () => endpoints.alerts.incident(id), refetchInterval: poll, retry, enabled: wanted && who !== 'loading' });
 }
 
 export function useAlertRules(enabled = true) {

@@ -19,12 +19,21 @@ export class AgentMetricsProvider implements MetricsProvider, TelemetryBroadcast
   private runtimes: ServerRuntime[] = [];
 
   async start(): Promise<void> {
-    this.poll();
-    this.interval = setInterval(() => void this.poll(), 5000);
+    this.tryPoll();
+    this.interval = setInterval(() => this.tryPoll(), 5000);
   }
 
   stop(): void {
     if (this.interval) clearInterval(this.interval);
+  }
+
+  /** What a host reports must never be able to stop the dashboard. */
+  private tryPoll(): void {
+    try {
+      this.poll();
+    } catch (err) {
+      console.error('[agents] poll failed:', err instanceof Error ? err.message : err);
+    }
   }
 
   private poll(): void {

@@ -143,10 +143,10 @@ export function TopologyNode({
     : null;
 
   const ALERT_COLOR: Record<string, string> = {
-    critical: '#EF4444',
-    warning: '#F59E0B',
-    success: '#22C55E',
-    info: '#0EA5E9',
+    critical: 'rgb(var(--crit))',
+    warning: 'rgb(var(--warn))',
+    success: 'rgb(var(--success))',
+    info: 'rgb(var(--info))',
   };
 
   return (
@@ -162,7 +162,7 @@ export function TopologyNode({
       onClick={onSelect}
       onPointerDown={(e) => e.stopPropagation()}
       className={cn(
-        'group flex cursor-pointer items-center gap-2 rounded-xl border bg-surface-elevated/90 px-2.5 py-1.5 text-left shadow-lg backdrop-blur-md transition-all duration-200 select-none',
+        'group flex cursor-pointer items-center gap-2 rounded-xl border bg-surface-elevated px-2.5 py-1.5 text-left shadow-lg transition-all duration-200 select-none',
         'outline-hidden focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:ring-offset-2 focus-visible:ring-offset-base',
         selected || hovered
           ? '-translate-y-0.5 border-accent ring-2 ring-accent/30'
@@ -175,17 +175,17 @@ export function TopologyNode({
         opacity: isStaleStatus ? 0.85 : 1,
         boxShadow:
           selected || hovered
-            ? `0 0 20px ${meta.color}33`
+            ? `0 0 20px color-mix(in srgb, ${meta.color} 20%, transparent)`
             : undefined,
       }}
       tabIndex={0}
     >
       <div
-        className="relative flex shrink-0 items-center justify-center rounded-lg border border-surface-border bg-black/40"
+        className="relative flex shrink-0 items-center justify-center rounded-lg border border-surface-border bg-surface-input"
         style={{
           width: layout.iconSize + 8,
           height: layout.iconSize + 8,
-          borderColor: `${meta.color}44`,
+          borderColor: `color-mix(in srgb, ${meta.color} 27%, transparent)`,
         }}
       >
         {resolvedIcon}

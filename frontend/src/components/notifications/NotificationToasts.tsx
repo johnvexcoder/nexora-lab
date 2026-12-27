@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useNavigate } from 'react-router-dom';
 import { BellRing, CheckCircle2, AlertTriangle, XCircle, Info, X } from 'lucide-react';
+import { useCopilotStore } from '@/store/copilot';
 import { useNotificationStore } from '@/store/notifications';
 import { notificationPath } from '@/lib/alerts';
 import { cn } from '@/lib/utils';
@@ -34,6 +35,8 @@ export function NotificationToasts() {
   const dismiss = useNotificationStore((s) => s.dismissToast);
   const markRead = useNotificationStore((s) => s.markRead);
   const navigate = useNavigate();
+  // Next to the copilot, not on top of what one is typing there
+  const beside = useCopilotStore((s) => s.open);
 
   useEffect(() => {
     if (queue.length === 0) return;
@@ -52,7 +55,7 @@ export function NotificationToasts() {
   }
 
   return (
-    <div className="pointer-events-none fixed bottom-4 left-4 right-4 z-50 flex max-h-[calc(100dvh-2rem)] flex-col gap-3 sm:bottom-6 sm:left-auto sm:right-6 sm:w-[340px]">
+    <div className={cn('pointer-events-none fixed right-4 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] left-4 z-50 flex max-h-[calc(100dvh-2rem)] flex-col gap-3 sm:left-auto lg:bottom-6 sm:w-[340px]', beside ? 'max-md:top-14 max-md:bottom-auto md:right-[444px]' : 'sm:right-6')}>
       <AnimatePresence>
         {queue.map((n) => {
           const Icon = SEVERITY_ICON[n.severity];

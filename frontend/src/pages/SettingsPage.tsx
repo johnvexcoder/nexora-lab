@@ -4,12 +4,13 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   Archive,
-  Cable,
+  Code,
   KeyRound,
   LogOut,
   ScrollText,
   Settings,
   Shield,
+  Sparkles,
   Users,
   AlertTriangle,
   Zap,
@@ -26,11 +27,12 @@ import { SecuritySettings } from '@/components/config/SecuritySettings';
 import { FeatureFlags } from '@/components/config/FeatureFlags';
 import { QuickActionsManager } from '@/components/config/QuickActionsManager';
 import { UsersManager } from '@/components/config/UsersManager';
-import { IntegrationsManager } from '@/components/config/IntegrationsManager';
 import { BackupsManager } from '@/components/config/BackupsManager';
 import { AuditLog } from '@/components/config/AuditLog';
 import { AccountPanel } from '@/components/config/AccountPanel';
 import { ThemePanel } from '@/components/config/ThemePanel';
+import { ApiAccess } from '@/components/config/ApiAccess';
+import { CopilotSettings } from '@/components/config/CopilotSettings';
 import { AgentManager } from '@/components/config/AgentManager';
 import { OperateSettings } from '@/components/config/AgentOperator';
 
@@ -40,8 +42,9 @@ type TabId =
   | 'features'
   | 'quick-actions'
   | 'users'
-  | 'integrations'
   | 'agents'
+  | 'copilot'
+  | 'api'
   | 'backups'
   | 'audit'
   | 'theme'
@@ -55,8 +58,9 @@ const TABS: Array<{ id: TabId; label: string; icon: React.ComponentType<{ classN
   { id: 'features', label: 'Features', icon: Activity, permission: 'settings.view' },
   { id: 'quick-actions', label: 'Actions', icon: Zap, permission: 'settings.view' },
   { id: 'users', label: 'Users', icon: Users, permission: 'users.view' },
-  { id: 'integrations', label: 'Integrations', icon: Cable, permission: 'integrations.view' },
   { id: 'agents', label: 'Agents', icon: Server, permission: 'settings.view' },
+  { id: 'copilot', label: 'Copilot', icon: Sparkles, permission: 'integrations.view' },
+  { id: 'api', label: 'API & agents', icon: Code },
   { id: 'backups', label: 'Backups', icon: Archive, permission: 'backups.view' },
   { id: 'audit', label: 'Audit', icon: ScrollText, permission: 'audit.view' },
 ];
@@ -66,22 +70,27 @@ export default function SettingsPage() {
   const modes = useAuthStore((s) => s.modes);
   const logout = useAuthStore((s) => s.logout);
   const has = useAuthStore((s) => s.has);
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
   const [tab, setTab] = useState<TabId>(() =>
     TABS.some((t) => t.id === requestedTab) ? (requestedTab as TabId) : 'account',
   );
 
+  // A link to another tab while this page is open
   useEffect(() => {
-    if (user?.mustChangePassword) setTab('account');
-  }, [user?.mustChangePassword]);
+    if (TABS.some((t) => t.id === requestedTab)) setTab(requestedTab as TabId);
+  }, [requestedTab]);
 
   const visible = TABS.filter((t) => !t.permission || has(t.permission));
-  const mustChange = user?.mustChangePassword ?? false;
 
   useEffect(() => {
     if (!visible.some((item) => item.id === tab)) setTab('account');
   }, [tab, visible]);
+
+  // On a phone most of the tabs are outside of the screen
+  useEffect(() => {
+    document.getElementById(`settings-tab-${tab}`)?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }, [tab]);
 
   const render = () => {
     switch (tab) {
@@ -90,8 +99,9 @@ export default function SettingsPage() {
       case 'features':  return <FeatureFlags />;
       case 'quick-actions': return <QuickActionsManager />;
       case 'users':     return <UsersManager />;
-      case 'integrations': return <IntegrationsManager />;
       case 'agents':      return <div className="flex flex-col gap-4"><AgentManager />{has('settings.manage') && <OperateSettings />}</div>;
+      case 'copilot':   return <CopilotSettings />;
+      case 'api':       return <ApiAccess />;
       case 'backups':   return <BackupsManager />;
       case 'audit':     return <AuditLog />;
       case 'theme':     return <ThemePanel />;
@@ -109,16 +119,16 @@ export default function SettingsPage() {
             <Settings className="h-5 w-5" />
           </div>
           <div>
-            <h1 id="configuration-title" className="fluid-h1 font-display font-bold tracking-tight text-text-primary">Settings & administration</h1>
+            <h1 id="configuration-title" className="fluid-h1 font-display font-bold tracking-tight text-text-primary">{has('settings.view') ? 'Settings & administration' : 'Settings'}</h1>
             <p className="mt-0.5 text-xs sm:text-sm text-text-muted">
               Signed in as <b className="text-text-secondary">{user?.username}</b>
               {user?.name && <> ({user.name})</>} · <Badge tone="accent">{user?.role}</Badge>
-              <span className="mx-1.5 text-text-muted/40">·</span>
+              <span aria-hidden="true" className="mx-1.5 text-text-muted">·</span>
               <span className="text-text-muted">v{APP_VERSION}</span>
             </p>
           </div>
         </div>
-        <Button variant="outline" size="sm" onClick={() => void logout()}>
+        <Button variant="outline" size="sm" aria-label="Sign out" onClick={() => void logout()}>
           <LogOut className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Sign out</span>
         </Button>
       </div>
@@ -130,12 +140,6 @@ export default function SettingsPage() {
           <div>
             <span className="font-semibold text-accent">Demo Mode Active:</span> Nexora Lab is currently running on simulated infrastructure. Theme & visual preferences can be customized freely, but modifying passwords, user accounts, and infrastructure credentials is disabled.
           </div>
-        </div>
-      )}
-      {mustChange && (
-        <div className="flex items-center gap-3 rounded-xl border border-warn/25 bg-warn/10 px-4 py-3 text-sm text-warn">
-          <AlertTriangle className="h-4 w-4 shrink-0" />
-          Your password must be changed before you can configure anything. Set a new one in the Account tab.
         </div>
       )}
       {modes?.readOnly && (
@@ -173,10 +177,12 @@ export default function SettingsPage() {
               aria-selected={active}
               aria-controls="settings-panel"
               key={t.id}
-              onClick={() => setTab(t.id)}
-              disabled={mustChange && t.id !== 'account'}
+              onClick={() => {
+                setTab(t.id);
+                setSearchParams({ tab: t.id }, { replace: true });
+              }}
               className={cn(
-                'relative flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-40',
+                'relative flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent',
                 active ? 'text-accent' : 'text-text-muted hover:text-text-secondary',
               )}
             >

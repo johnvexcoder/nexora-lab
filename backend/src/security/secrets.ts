@@ -46,8 +46,20 @@ export function deriveKey(secret: string): Buffer {
   return crypto.createHash('sha256').update(material).digest();
 }
 
+/** Puts the key of the environment where a rotation can replace it. Nothing is encrypted anew. */
+export function keyToFile(): string {
+  const fromEnv = process.env.SECRET_ENCRYPTION_KEY;
+  if (!fromEnv) throw new Error('SECRET_ENCRYPTION_KEY is not set, so the key is in secrets.key already');
+  const keyFile = path.join(config.dataDir, 'secrets.key');
+  const key = deriveKey(fromEnv);
+  if (fs.existsSync(keyFile) && !fs.readFileSync(keyFile).equals(key)) throw new Error(`${keyFile} holds another key. Move it away first, and keep it`);
+  fs.writeFileSync(keyFile, key, { mode: 0o600 });
+  fs.chmodSync(keyFile, 0o600);
+  return keyFile;
+}
+
 export function rotateSecrets(): { reencrypted: number } {
-  if (process.env.SECRET_ENCRYPTION_KEY) throw new Error('Environment-key rotation requires an offline migration. Do not change SECRET_ENCRYPTION_KEY on an existing database; see PRODUCTION.md.');
+  if (process.env.SECRET_ENCRYPTION_KEY) throw new Error('The key comes from SECRET_ENCRYPTION_KEY. Move it to a file first: see "The encryption key" in PRODUCTION.md');
   const oldKey = getEncryptionKey();
   const newKey = process.env.SECRET_ENCRYPTION_KEY
     ? deriveKey(process.env.SECRET_ENCRYPTION_KEY)
@@ -76,6 +88,19 @@ export function rotateSecrets(): { reencrypted: number } {
         reencrypted += 1;
       }
     }
+    const connections = getDb().prepare('SELECT id, key FROM ai_connections WHERE key IS NOT NULL').all() as Array<{ id: string; key: string }>;
+    for (const { id, key } of connections) {
+      const plain = decryptSecret(key, oldKey);
+      if (plain === null) throw new Error(`Cannot decrypt the key of AI connection ${id}; rotation aborted`);
+      getDb().prepare('UPDATE ai_connections SET key = ? WHERE id = ?').run(encryptSecret(plain, newKey), id);
+      reencrypted += 1;
+    }
+    const { reencryptSettings } = require('./settings') as typeof import('./settings');
+    reencrypted += reencryptSettings(oldKey, newKey);
+    const { sealTotpSecrets } = require('./users') as typeof import('./users');
+    reencrypted += sealTotpSecrets({ from: oldKey, to: newKey });
+    const { reencryptEnrollments } = require('../services/agentEnrollment') as typeof import('../services/agentEnrollment');
+    reencrypted += reencryptEnrollments(oldKey, newKey);
     // The agent CA private key is encrypted with the same key.
     const { reencryptCaKey } = require('./agentPki') as typeof import('./agentPki');
     reencrypted += reencryptCaKey(oldKey, newKey);

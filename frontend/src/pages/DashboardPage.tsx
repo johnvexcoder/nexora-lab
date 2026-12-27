@@ -1,6 +1,9 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
+import { endpoints } from '@/api/endpoints';
+import { useVisitorScopes } from '@/hooks/useNavigation';
 import { useNetwork, useDockerHosts, useClusters } from '@/hooks/useQueries';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useTelemetryStore, selectServers } from '@/store/telemetry';
@@ -12,6 +15,8 @@ import { OverviewKpis } from '@/components/overview/OverviewKpis';
 import { AttentionPanel } from '@/components/overview/AttentionPanel';
 import { TopConsumers } from '@/components/overview/TopConsumers';
 import { HostTable } from '@/components/fleet/HostTable';
+import { NoHosts } from '@/components/fleet/NoHosts';
+import { SiteCards } from '@/components/fleet/SiteCards';
 import { HostList } from '@/components/fleet/HostList';
 import { InfrastructureTopology } from '@/components/dashboard/InfrastructureTopology';
 import { RecentEventsPanel } from '@/components/dashboard/RecentEventsPanel';
@@ -28,6 +33,8 @@ export default function DashboardPage() {
   const { clusters } = useClusters();
   const incidents = useOpenIncidents();
   const desktop = useMediaQuery('(min-width: 768px)');
+  const visiting = useVisitorScopes();
+  const map = !visiting || visiting.includes('ipAddresses');
 
   const rows = useMemo(() => toHostRows(servers), [servers]);
   const totals = useMemo(() => fleetTotals(rows), [rows]);
@@ -42,7 +49,9 @@ export default function DashboardPage() {
   );
   const nodes = useMemo(() => topology?.nodes ?? [], [topology]);
   const hypervisors = rows.filter((r) => r.category === 'hypervisor').length;
-  const loading = servers.length === 0;
+  const { data: listed } = useQuery({ queryKey: ['servers'], queryFn: endpoints.servers.list, staleTime: 15_000 });
+  const none = servers.length === 0 && listed?.length === 0;
+  const loading = servers.length === 0 && !none;
 
   return (
     <div className="h-full overflow-x-hidden overflow-y-auto bg-base">
@@ -60,6 +69,8 @@ export default function DashboardPage() {
         >
           {loading ? (
             'Waiting for fleet telemetry…'
+          ) : none ? (
+            'Your homelab at a glance, once the first host is here'
           ) : (
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <StatusSentence hosts={totals.hosts} attention={attention.length} critical={attention.filter((a) => a.severity === 'crit').length} />
@@ -88,59 +99,67 @@ export default function DashboardPage() {
               <Skeleton key={i} className="h-[116px]" />
             ))}
           </div>
+        ) : none ? (
+          <NoHosts />
         ) : (
           <OverviewKpis rows={rows} totals={totals} containers={containers} />
         )}
 
+        <SiteCards linkTo={(site) => `/servers${site ? `?site=${site}` : ''}`} />
+
         <ActiveIncidents />
 
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
-          <Panel
-            id="fleet-health"
-            title="Fleet health"
-            meta="worst first"
-            flush
-            actions={
-              <Link to="/servers" className="rounded-sm px-1 text-xs text-text-muted hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent">
-                All {rows.length} hosts
-              </Link>
-            }
-          >
-            {loading ? (
-              <div className="space-y-2 p-4">
-                {Array.from({ length: 6 }, (_, i) => (
-                  <Skeleton key={i} className="h-7" />
-                ))}
-              </div>
-            ) : desktop ? (
-              <HostTable rows={worstFirst} compact columnVisibility={HEALTH_COLUMNS} initialSort={[{ id: 'status', desc: true }]} />
-            ) : (
-              <HostList rows={worstFirst} />
-            )}
-          </Panel>
-          <AttentionPanel items={attention} />
-        </div>
+        {!none && (
+          <>
+            <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+              <Panel
+                id="fleet-health"
+                title="Fleet health"
+                meta="worst first"
+                flush
+                actions={
+                  <Link to="/servers" className="rounded-sm px-1 text-xs text-text-muted hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent">
+                    All {rows.length} hosts
+                  </Link>
+                }
+              >
+                {loading ? (
+                  <div className="space-y-2 p-4">
+                    {Array.from({ length: 6 }, (_, i) => (
+                      <Skeleton key={i} className="h-7" />
+                    ))}
+                  </div>
+                ) : desktop ? (
+                  <HostTable rows={worstFirst} compact columnVisibility={HEALTH_COLUMNS} initialSort={[{ id: 'status', desc: true }]} />
+                ) : (
+                  <HostList rows={worstFirst} />
+                )}
+              </Panel>
+              <AttentionPanel items={attention} />
+            </div>
 
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
-          <Panel
-            id="infrastructure"
-            title="Infrastructure"
-            meta={nodes.length ? `${nodes.length} nodes` : undefined}
-            flush
-            className={cn('hidden lg:flex')}
-            actions={
-              <Link to="/network" className="rounded-sm px-1 text-xs text-text-muted hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent">
-                Open topology
-              </Link>
-            }
-          >
-            <InfrastructureTopology nodes={nodes} servers={servers} loading={topologyLoading} error={topologyError} />
-          </Panel>
-          <div className="flex min-w-0 flex-col gap-4">
-            <TopConsumers rows={rows} />
-            <RecentEventsPanel />
-          </div>
-        </div>
+            <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+              <Panel
+                id="infrastructure"
+                title="Infrastructure"
+                meta={nodes.length ? `${nodes.length} nodes` : undefined}
+                flush
+                className={cn('hidden', map && 'lg:flex')}
+                actions={
+                  <Link to="/network" className="rounded-sm px-1 text-xs text-text-muted hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent">
+                    Open topology
+                  </Link>
+                }
+              >
+                <InfrastructureTopology nodes={nodes} servers={servers} loading={topologyLoading} error={topologyError} />
+              </Panel>
+              <div className="flex min-w-0 flex-col gap-4">
+                <TopConsumers rows={rows} />
+                <RecentEventsPanel />
+              </div>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

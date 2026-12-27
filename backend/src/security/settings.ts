@@ -1,11 +1,18 @@
 import { getDb } from '../db/database';
+import { decryptSecret, encryptSecret } from './crypto';
+import { getEncryptionKey } from './secrets';
 
 /**
  * Configuration store. Every value is JSON-encoded in the `settings` table.
  * Keys are flat strings; feature flags live under `feature.<id>`.
- * Secrets NEVER live here — integration secrets are stored encrypted in the
- * `integrations` table and never returned by the API.
+ * The few secrets among them are encrypted, and `getAllSettings` only says
+ * that they are set, so they can't end up in an answer, a snapshot or the
+ * manifest of a backup.
  */
+const SEALED = new Set(['security.smtpPassword', 'sso.clientSecret', 'push.privateKey']);
+const SEAL = 'sealed:';
+/** What stands for a secret that is set. Writing it back changes nothing. */
+export const SECRET_MASK = '••••••••••';
 
 export interface FeatureDef {
   id: string;
@@ -28,8 +35,8 @@ export const FEATURES: FeatureDef[] = [
   { id: 'gpu_monitoring', label: 'GPU Monitoring', description: 'GPU telemetry (unsupported yet)', group: 'infrastructure', supported: false, defaultEnabled: false },
   { id: 'ups_monitoring', label: 'UPS Monitoring', description: 'Battery/power telemetry (unsupported yet)', group: 'infrastructure', supported: false, defaultEnabled: false },
   { id: 'prometheus_integration', label: 'Prometheus Integration', description: 'Read metrics from an existing Prometheus (unsupported yet). Exporting to one works separately: set METRICS_EXPORT_TOKEN', group: 'integrations', supported: false, defaultEnabled: false },
-  { id: 'uptime_kuma_integration', label: 'Uptime Kuma Integration', description: 'Status page ingestion — connectivity test supported, ingestion pending', group: 'integrations', supported: true, defaultEnabled: true },
-  { id: 'ai_assistant', label: 'AI Assistant', description: 'Conversational assistant (unsupported yet)', group: 'platform', supported: false, defaultEnabled: false },
+  { id: 'uptime_kuma_integration', label: 'Uptime Kuma Integration', description: 'Read checks from Uptime Kuma (unsupported yet)', group: 'integrations', supported: false, defaultEnabled: false },
+  { id: 'ai_assistant', label: 'Copilot', description: 'Ask an AI about the lab. Needs a connection under Settings → Copilot', group: 'platform', supported: true, defaultEnabled: false },
   { id: 'experimental_features', label: 'Experimental Features', description: 'Unstable features behind this flag', group: 'platform', supported: false, defaultEnabled: false },
   { id: 'guest_mode', label: 'Guest Mode', description: 'Allow unauthenticated read-only access (see Access settings)', group: 'platform', supported: true, defaultEnabled: false },
 ];
@@ -68,12 +75,13 @@ const DEFAULTS: SettingsMap = {
   'security.loginRateLimitPerMinute': '10',
   'security.passwordPolicyMinLength': '10',
   'security.passwordPolicyRequireSymbol': 'false',
-  'security.twoFactorEnabled': 'false',
+  'security.twoFactorEnabled': 'true',
   'security.auditEnabled': 'true',
-  'security.csrfProtection': 'true',
+  'security.auditDays': '365',
   'security.smtpHost': '',
   'security.smtpPort': '587',
   'security.smtpSecure': 'false',
+  'security.smtpTls': 'verify',
   'security.smtpUser': '',
   'security.smtpPassword': '',
   'security.smtpFrom': '',
@@ -84,6 +92,14 @@ const DEFAULTS: SettingsMap = {
   'terminal.recordingDays': '30',
   'terminal.idleMinutes': '15',
   'updates.autoCheck': 'true',
+  'ai.logs': 'false',
+  'ai.suggestions': 'true',
+  'ai.incidents': 'false',
+  'ai.questionsPerDay': '200',
+  'digest.enabled': 'false',
+  'digest.hour': '8',
+  'digest.ai': 'false',
+  'digest.channels': '[]',
   'system.tags': JSON.stringify(['docker', 'ssh', 'containerd']),
   'backup.enabled': 'true',
   'backup.retentionDaily': '7',
@@ -102,12 +118,16 @@ export function getSetting(key: string): string {
   const row = getDb().prepare('SELECT value FROM settings WHERE key = ?').get(key) as
     | { value: string }
     | undefined;
-  if (row) return row.value;
+  if (row) return row.value.startsWith(SEAL) && SEALED.has(key) ? (decryptSecret(row.value.slice(SEAL.length), getEncryptionKey()) ?? '') : row.value;
   return DEFAULTS[key] ?? '';
 }
 
 export function setSetting(key: string, value: string | boolean | number | string[]): void {
-  const encoded = typeof value === 'string' ? value : JSON.stringify(value);
+  let encoded = typeof value === 'string' ? value : JSON.stringify(value);
+  if (SEALED.has(key)) {
+    if (encoded === SECRET_MASK) return;
+    if (encoded) encoded = SEAL + encryptSecret(encoded, getEncryptionKey());
+  }
   getDb()
     .prepare(
       `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
@@ -137,15 +157,44 @@ export function getJsonSetting<T>(key: string, fallback: T): T {
 
 export function getFeaturesMap(): Record<string, boolean> {
   const out: Record<string, boolean> = {};
-  for (const def of FEATURES) out[def.id] = getBoolSetting(`feature.${def.id}`);
+  for (const def of FEATURES) out[def.id] = def.supported && getBoolSetting(`feature.${def.id}`);
   return out;
 }
 
-/** All settings as a flat object (safe to return to admins — no secrets). */
+/** Encrypt secrets an earlier version stored as they were, also in its snapshots. */
+export function sealSettings(): void {
+  const db = getDb();
+  db.transaction(() => {
+    const rows = db.prepare(`SELECT key, value FROM settings WHERE key IN (${[...SEALED].map(() => '?').join(', ')})`).all(...SEALED) as Array<{ key: string; value: string }>;
+    for (const row of rows) if (row.value && !row.value.startsWith(SEAL)) setSetting(row.key, row.value);
+    const snapshots = db.prepare(`SELECT id, data FROM config_snapshots WHERE data LIKE '%"security.smtpPassword":"_%'`).all() as Array<{ id: string; data: string }>;
+    for (const { id, data } of snapshots) {
+      const snapshot = JSON.parse(data) as { settings?: SettingsMap };
+      const password = snapshot.settings?.['security.smtpPassword'];
+      if (!snapshot.settings || !password || password === SECRET_MASK) continue;
+      snapshot.settings['security.smtpPassword'] = SECRET_MASK;
+      db.prepare('UPDATE config_snapshots SET data = ? WHERE id = ?').run(JSON.stringify(snapshot), id);
+    }
+  })();
+}
+
+/** Under a new key, as part of rotate-secrets. */
+export function reencryptSettings(oldKey: Buffer, newKey: Buffer): number {
+  const db = getDb();
+  const rows = (db.prepare('SELECT key, value FROM settings').all() as Array<{ key: string; value: string }>).filter((r) => SEALED.has(r.key) && r.value.startsWith(SEAL));
+  for (const { key, value } of rows) {
+    const plain = decryptSecret(value.slice(SEAL.length), oldKey);
+    if (plain === null) throw new Error(`Cannot decrypt the setting ${key}; rotation aborted`);
+    db.prepare('UPDATE settings SET value = ? WHERE key = ?').run(SEAL + encryptSecret(plain, newKey), key);
+  }
+  return rows.length;
+}
+
+/** All settings as a flat object, safe to show to administrators. */
 export function getAllSettings(): SettingsMap {
   const rows = getDb().prepare('SELECT key, value FROM settings').all() as Array<{ key: string; value: string }>;
   const out: SettingsMap = { ...DEFAULTS };
-  for (const row of rows) out[row.key] = row.value;
+  for (const row of rows) out[row.key] = SEALED.has(row.key) && row.value ? SECRET_MASK : row.value;
   return out;
 }
 
@@ -161,11 +210,14 @@ export function seedDefaultSettings(): void {
     tx();
   }
 
+  sealSettings();
+
   // Provision SMTP from environment variables on every boot if SMTP_HOST is provided
   if (process.env.SMTP_HOST) {
     setSetting('security.smtpHost', process.env.SMTP_HOST);
     setSetting('security.smtpPort', process.env.SMTP_PORT ?? '587');
     setSetting('security.smtpSecure', process.env.SMTP_SECURE ?? 'false');
+    setSetting('security.smtpTls', process.env.SMTP_TLS ?? 'verify');
     setSetting('security.smtpUser', process.env.SMTP_USER ?? '');
     setSetting('security.smtpPassword', process.env.SMTP_PASSWORD ?? '');
     setSetting('security.smtpFrom', process.env.SMTP_FROM ?? '');
@@ -179,7 +231,7 @@ export function publicFeatureStatus(): Array<{ id: string; label: string; descri
     label: def.label,
     description: def.description,
     group: def.group,
-    enabled: getBoolSetting(`feature.${def.id}`),
+    enabled: def.supported && getBoolSetting(`feature.${def.id}`),
     supported: def.supported,
   }));
 }

@@ -138,27 +138,73 @@ export function operatorInfo(agentId: string): { state: OperatorState; allow: De
   };
 }
 
-/** One pattern as the agent reads it (Go's path.Match on a name). */
-function matches(pattern: string, name: string): boolean {
-  let re = '';
-  const literal = (c: string) => c.replace(/[\\^$.*+?()[\]{}|/]/, '\\$&');
-  for (let i = 0; i < pattern.length; i++) {
-    const c = pattern[i];
-    if (c === '*') re += '[^/]*';
-    else if (c === '?') re += '[^/]';
-    else if (c === '\\' && i + 1 < pattern.length) re += literal(pattern[++i]);
-    else if (c === '[') {
-      const end = pattern.indexOf(']', i + 2);
-      if (end < 0) return false;
-      re += `[${pattern.slice(i + 1, end).replace(/\\/g, '\\\\')}]`;
-      i = end;
-    } else re += literal(c);
+type Piece = '*' | ((c: string) => boolean);
+
+/** A pattern in pieces; null when it is broken. */
+function piecesOf(pattern: string): Piece[] | null {
+  const p = [...pattern];
+  const pieces: Piece[] = [];
+  for (let i = 0; i < p.length; i++) {
+    if (p[i] === '*') {
+      if (pieces.at(-1) !== '*') pieces.push('*');
+    } else if (p[i] === '?') pieces.push((c) => c !== '/');
+    else if (p[i] === '[') {
+      const negated = p[i + 1] === '^';
+      const ranges: Array<[from: string, to: string]> = [];
+      let at = i + (negated ? 2 : 1);
+      const one = () => (p[at] === '\\' ? p[++at] : p[at] === '-' || p[at] === ']' ? undefined : p[at]);
+      while (at < p.length && (p[at] !== ']' || ranges.length === 0)) {
+        const from = one();
+        at++;
+        let to = from;
+        if (p[at] === '-' && p[at + 1] !== undefined && p[at + 1] !== ']') {
+          at++;
+          to = one();
+          at++;
+        }
+        if (from === undefined || to === undefined) return null;
+        ranges.push([from, to]);
+      }
+      if (p[at] !== ']') return null;
+      i = at;
+      pieces.push((c) => ranges.some(([from, to]) => c >= from && c <= to) !== negated);
+    } else {
+      const literal = p[i] === '\\' ? p[++i] : p[i];
+      if (literal === undefined) return null;
+      pieces.push((c) => c === literal);
+    }
   }
-  try {
-    return new RegExp(`^${re}$`, 'u').test(name);
-  } catch {
-    return false;
+  return pieces;
+}
+
+/**
+ * One pattern as the agent reads it (Go's path.Match on a name). Both come from
+ * the host, so this goes back to the last star only: a regex with many of them
+ * could keep the dashboard busy for minutes.
+ */
+export function matches(pattern: string, name: string): boolean {
+  const pieces = piecesOf(pattern);
+  if (!pieces) return false;
+  const chars = [...name];
+  let at = 0;
+  let piece = 0;
+  let star = -1;
+  let from = 0;
+  while (at < chars.length) {
+    const p = pieces[piece];
+    if (p === '*') {
+      star = piece++;
+      from = at;
+    } else if (p !== undefined && p(chars[at])) {
+      piece++;
+      at++;
+    } else if (star >= 0 && chars[from] !== '/') {
+      piece = star + 1;
+      at = ++from;
+    } else return false;
   }
+  while (pieces[piece] === '*') piece++;
+  return piece === pieces.length;
 }
 
 /** Whether a host's list covers a name. The host itself has the last word. */

@@ -10,7 +10,8 @@ import type { MetricSnapshot, ServerSpec } from '../types';
  * hole when a stopped demo is started again. Every row is flagged simulated.
  */
 
-const RAW_STEP_MS = 10_000;
+// A large fleet would take half a gigabyte and a minute to make up
+const RAW_STEP_MS = SERVER_SPECS.length > 50 ? 60_000 : 10_000;
 const DAY_MS = 86_400_000;
 /** One past outage, so availability and gaps have something to show. */
 const OUTAGE = { hostId: 'backup01', daysAgo: 9, hours: 3 };

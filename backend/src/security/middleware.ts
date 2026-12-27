@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
-import { roleHasPermission, type Permission, type Role } from './permissions';
-import { authenticate, optionalAuth } from './session';
+import type { Permission, Role } from './permissions';
+import { authenticate, can, optionalAuth, stepUpUntil } from './session';
 import { getBoolSetting, getJsonSetting } from './settings';
 import { validateCsrf, CSRF_COOKIE, CSRF_HEADER } from './csrf';
 import { audit } from './audit';
@@ -11,6 +11,12 @@ const WALL_SESSION = '/api/wall/session';
 /** Express middleware: requires a valid session. */
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {
   authenticate(req, res, next);
+}
+
+/** After `requireAuth`: whoever sits there has just proven once more who they are. A program can't. */
+export function requireStepUp(req: Request, res: Response, next: NextFunction): void {
+  if (req.auth && !req.auth.token && stepUpUntil(req.auth.sessionId) !== null) return next();
+  res.status(403).json({ error: 'step_up_required', message: 'Confirm that it is you first.' });
 }
 
 /** Express middleware: attaches auth if present (never rejects). */
@@ -25,7 +31,7 @@ export function requirePermission(permission: Permission) {
       res.status(401).json({ error: 'unauthorized' });
       return;
     }
-    if (!roleHasPermission(req.auth.user.role, permission)) {
+    if (!can(req.auth, permission)) {
       audit({
         ts: Date.now(),
         userId: req.auth.user.id,
@@ -51,7 +57,7 @@ export function requireAnyPermission(permissions: Permission[]) {
       res.status(401).json({ error: 'unauthorized' });
       return;
     }
-    if (!permissions.some((p) => roleHasPermission(req.auth!.user.role, p))) {
+    if (!permissions.some((p) => can(req.auth, p))) {
       res.status(403).json({ error: 'forbidden' });
       return;
     }
@@ -66,7 +72,7 @@ export function requireRole(...roles: Role[]) {
       res.status(401).json({ error: 'unauthorized' });
       return;
     }
-    if (!roles.includes(req.auth.user.role)) {
+    if (req.auth.token || !roles.includes(req.auth.user.role)) {
       res.status(403).json({ error: 'forbidden' });
       return;
     }
@@ -89,7 +95,7 @@ export function requireAuthOrGuest(_permission: Permission, scopeKey: string) {
   return (req: Request, res: Response, next: NextFunction): void => {
     optionalAuth(req, res, () => {
       if (req.auth) {
-        if (roleHasPermission(req.auth.user.role, _permission)) return next();
+        if (can(req.auth, _permission)) return next();
         res.status(403).json({ error: 'forbidden' });
         return;
       }
@@ -102,8 +108,11 @@ export function requireAuthOrGuest(_permission: Permission, scopeKey: string) {
   };
 }
 
+/** Whether anybody may look around without an account. An emergency lock is for them, too. */
+export const guestsWelcome = (): boolean => getBoolSetting('access.guest.enabled') && !getBoolSetting('security.emergencyLock');
+
 export function guestScopeIncludes(scopeKey: string): boolean {
-  if (!getBoolSetting('access.guest.enabled')) return false;
+  if (!guestsWelcome()) return false;
   const scopes = getJsonSetting<string[]>('access.guest.scopes', []);
   return scopes.includes(scopeKey);
 }
@@ -123,17 +132,13 @@ function fullPath(req: Request): string {
   return `${req.baseUrl}${req.path}`;
 }
 
-/** Look up a setting key in either the `{settings:{...}}` or flat body shape. */
-function bodySetting(req: Request, key: string): unknown {
+/** Whether a request switches one setting off and changes nothing else. */
+function turnsOff(req: Request, key: string): boolean {
   const body = req.body as Record<string, unknown> | undefined;
-  if (!body || typeof body !== 'object') return undefined;
-  const inner = body.settings as Record<string, unknown> | undefined;
-  return (inner && typeof inner === 'object' ? inner : body)[key];
-}
-
-/** Settings arrive either as booleans (UI) or normalized strings (API). */
-function isFalse(v: unknown): boolean {
-  return v === false || v === 'false' || v === 0;
+  if (!body || typeof body !== 'object') return false;
+  const settings = body.settings && typeof body.settings === 'object' ? body.settings : body;
+  const value = (settings as Record<string, unknown>)[key];
+  return (value === false || value === 'false') && Object.keys(settings).length === 1;
 }
 
 export function mutationGuard(req: Request, res: Response, next: NextFunction): void {
@@ -149,16 +154,17 @@ export function mutationGuard(req: Request, res: Response, next: NextFunction): 
     path.startsWith('/api/auth/logout') ||
     path.startsWith('/api/auth/recovery') ||
     path.startsWith('/api/auth/2fa/email/send') ||
-    path.startsWith('/api/auth/2fa/question') ||
     // A screen shows the token of its wall and gets a cookie that can only read
     path === WALL_SESSION ||
     path.startsWith('/api/agent/');
 
-  // CSRF double-submit (skipped for authenticated API-token style calls).
-  if (!csrfExempt && validateCsrf(req.cookies?.[CSRF_COOKIE], req.headers[CSRF_HEADER] as string | undefined) === false) {
+  // CSRF double-submit. A browser never sends a token by itself, so requests with one need no further proof.
+  if (!req.auth?.token && !csrfExempt && validateCsrf(req.cookies?.[CSRF_COOKIE], req.headers[CSRF_HEADER] as string | undefined) === false) {
     audit({
       ts: Date.now(),
+      userId: req.auth?.user.id,
       username: req.auth?.user.username,
+      role: req.auth?.user.role,
       ip: req.ip,
       userAgent: req.headers['user-agent'],
       action: 'csrf.rejected',
@@ -195,7 +201,7 @@ export function mutationGuard(req: Request, res: Response, next: NextFunction): 
 
   // Read-only mode blocks everything except login/logout/password changes and
   // the explicit turn-off of read-only mode itself.
-  if (readOnly && !isAuthExemptPath(fullPath(req)) && !isFalse(bodySetting(req, 'security.readOnly'))) {
+  if (readOnly && !isAuthExemptPath(fullPath(req)) && !(req.method === 'PUT' && path === '/api/admin/settings' && turnsOff(req, 'security.readOnly'))) {
     audit({
       ts: Date.now(),
       userId: req.auth?.user.id,
@@ -214,7 +220,7 @@ export function mutationGuard(req: Request, res: Response, next: NextFunction): 
 
   // Safe mode: dashboard monitoring stays up, mutations are blocked (except
   // the explicit turn-off of safe mode itself).
-  if (safeMode && !isAuthExemptPath(fullPath(req)) && !(fullPath(req) === '/api/admin/safe-mode' && isFalse(req.body?.enabled))) {
+  if (safeMode && !isAuthExemptPath(fullPath(req)) && !(fullPath(req) === '/api/admin/safe-mode' && req.body?.enabled === false)) {
     audit({
       ts: Date.now(),
       userId: req.auth?.user.id,
@@ -243,6 +249,8 @@ function isAuthExemptPath(path: string): boolean {
     path.startsWith('/api/auth/recovery') ||
     path.startsWith('/api/auth/2fa') ||
     path === WALL_SESSION ||
+    // Asking changes nothing; suggestions are refused by the tools themselves
+    path === '/api/ai/chat' ||
     path.startsWith('/api/admin/unlock')
   );
 }

@@ -32,8 +32,8 @@ export function SensorTile({ reading, index }: { reading?: SensorReading; index:
         <span
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors"
           style={{
-            backgroundColor: live ? `${color}1A` : 'rgba(255,255,255,0.04)',
-            color: live ? color : '#4A4A4A',
+            backgroundColor: live ? `color-mix(in srgb, ${color} 10%, transparent)` : 'rgb(var(--overlay) / 0.04)',
+            color: live ? color : 'rgb(var(--text-faint))',
           }}
         >
           <Icon className="h-4 w-4" />
@@ -43,7 +43,7 @@ export function SensorTile({ reading, index }: { reading?: SensorReading; index:
             'h-1.5 w-1.5 rounded-full transition-colors',
             live && 'animate-pulse',
           )}
-          style={{ backgroundColor: live ? color : '#333333' }}
+          style={{ backgroundColor: live ? color : 'rgb(var(--text-faint))' }}
         />
       </div>
 

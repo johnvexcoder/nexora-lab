@@ -14,6 +14,7 @@
  *   npm run dashboardctl -- emergency-unlock
  *   npm run dashboardctl -- verify-db
  *   npm run dashboardctl -- repair-db
+ *   npm run dashboardctl -- key-to-file
  *   npm run dashboardctl -- rotate-secrets
  *   npm run dashboardctl -- seed-users
  *
@@ -30,8 +31,9 @@ import {
   publicFeatureStatus,
 } from '../security/settings';
 import { listUsers, createUser, getUserByUsername, updateUser, countUsers } from '../security/users';
+import { endAccess, inShort } from '../security/access';
 import { createBackup, listBackups, restoreBackup } from '../services/backups';
-import { rotateSecrets } from '../security/secrets';
+import { keyToFile, rotateSecrets } from '../security/secrets';
 import { randomBytes } from 'node:crypto';
 
 const [cmd, ...args] = process.argv.slice(2);
@@ -64,6 +66,7 @@ Commands:
   emergency-unlock          Clear the emergency lock (trusted operator)
   verify-db                 Run SQLite integrity checks
   repair-db                 Pre-backup + checkpoint/reindex/vacuum
+  key-to-file               Move SECRET_ENCRYPTION_KEY to a file, so that it can be rotated
   rotate-secrets            Re-encrypt integration secrets with a new key
 `;
 
@@ -111,6 +114,9 @@ async function main(): Promise<void> {
       break;
     case 'repair-db':
       await repairDb();
+      break;
+    case 'key-to-file':
+      console.log(`[dashboardctl] key written to ${keyToFile()}. Now remove SECRET_ENCRYPTION_KEY from .env, then run rotate-secrets.`);
       break;
     case 'rotate-secrets':
       await rotate();
@@ -200,8 +206,9 @@ function resetAdmin(): void {
   const password = passwordFlag !== -1 ? args[passwordFlag + 1] : randomBytes(18).toString('base64url');
   const existing = getUserByUsername(username);
   if (existing) {
-    updateUser(existing.id, { password, mustChangePassword: false });
-    console.log(`[dashboardctl] password reset for '${username}'.`);
+    // Whoever has a shell on this machine is in anyway; an authenticator app that is gone must not keep them out
+    updateUser(existing.id, { password, disabled: false, withoutTwoFactor: true });
+    console.log(`[dashboardctl] password reset for '${username}'. ${inShort(endAccess(existing.id))}.`);
   } else {
     createUser({ username, role: 'SUPER_ADMIN', password, name: 'System Administrator' });
     console.log(`[dashboardctl] created SUPER_ADMIN '${username}'.`);
@@ -286,7 +293,7 @@ async function repairDb(): Promise<void> {
 
 async function rotate(): Promise<void> {
   getDb();
-  if (process.env.SECRET_ENCRYPTION_KEY) fail('Environment-key rotation is not supported; keep the original key.');
+  if (process.env.SECRET_ENCRYPTION_KEY) fail('The key comes from SECRET_ENCRYPTION_KEY. Run key-to-file, remove it from .env, then run this again.');
   const backup = await createBackup('manual', 'pre-key-rotation');
   console.log(`[dashboardctl] Pre-rotation backup: ${backup.file}`);
   const result = rotateSecrets();

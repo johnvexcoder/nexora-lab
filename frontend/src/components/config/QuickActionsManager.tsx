@@ -307,7 +307,7 @@ export function QuickActionsManager() {
               <Link className="h-4 w-4 text-text-muted" />
               <span className="text-sm text-text-secondary">Show on dashboard</span>
             </div>
-            <Toggle checked={draft.enabled} onChange={(v) => setDraft({ ...draft, enabled: v })} />
+            <Toggle name="Show on dashboard" checked={draft.enabled} onChange={(v) => setDraft({ ...draft, enabled: v })} />
           </div>
         </div>
 

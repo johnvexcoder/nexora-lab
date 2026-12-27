@@ -1,9 +1,24 @@
-import { Fragment, useMemo } from 'react';
+import { createContext, Fragment, useContext, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { parseMarkdown, type Block, type Inline } from '@/lib/markdown';
 import { cn } from '@/lib/utils';
 
 const LINK = 'text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent';
+
+/** Where a link leads, when whoever wrote it might not be trusted. */
+const Shown = createContext(false);
+const plain = (parts: Inline[]): string => parts.map((p) => (typeof p === 'string' ? p : p.kind === 'code' ? p.text : plain(p.children))).join('');
+
+function Outside({ href, children }: { href: string; children: Inline[] }) {
+  const show = useContext(Shown);
+  const host = /^https?:\/\/([^/?#]+)/i.exec(href)?.[1] ?? href;
+  return (
+    <>
+      <a href={href} target="_blank" rel="noopener noreferrer" className={LINK}><Text parts={children} /></a>
+      {show && plain(children) !== href && <span className="text-text-muted"> ({host})</span>}
+    </>
+  );
+}
 
 function Text({ parts }: { parts: Inline[] }) {
   return parts.map((p, i) => {
@@ -15,7 +30,7 @@ function Text({ parts }: { parts: Inline[] }) {
         return p.href.startsWith('/') ? (
           <Link key={i} to={p.href} className={LINK}><Text parts={p.children} /></Link>
         ) : (
-          <a key={i} href={p.href} target="_blank" rel="noreferrer" className={LINK}><Text parts={p.children} /></a>
+          <Outside key={i} href={p.href} children={p.children} />
         );
       case 'strong':
         return <strong key={i} className="font-semibold text-text-primary"><Text parts={p.children} /></strong>;
@@ -57,17 +72,43 @@ function Blocks({ blocks }: { blocks: Block[] }) {
         return <blockquote key={i} className="flex flex-col gap-2 border-l-2 border-surface-border pl-3 text-text-muted"><Blocks blocks={b.children} /></blockquote>;
       case 'code':
         return <pre key={i} className="overflow-x-auto rounded-lg border border-surface-border bg-surface-input p-3 text-xs">{b.text}</pre>;
+      case 'table':
+        return (
+          <div key={i} className="overflow-x-auto rounded-lg border border-surface-border">
+            <table className="w-full border-collapse text-xs tabular">
+              <thead>
+                <tr className="border-b border-surface-border bg-surface-input text-left text-text-muted">
+                  {b.head.map((h, n) => (
+                    <th key={n} scope="col" className={cn('px-2.5 py-1.5 font-medium', b.right[n] && 'text-right')}><Text parts={h} /></th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-surface-border/70">
+                {b.rows.map((row, r) => (
+                  <tr key={r}>
+                    {row.map((c, n) => (
+                      <td key={n} className={cn('px-2.5 py-1.5 align-top', b.right[n] && 'text-right')}><Text parts={c} /></td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
       case 'rule':
         return <hr key={i} className="border-surface-border" />;
     }
   });
 }
 
-export function Markdown({ text, className }: { text: string; className?: string }) {
+/** `showLinks` names the site behind each link: for text that an AI wrote, perhaps misled by what it read. */
+export function Markdown({ text, className, showLinks = false }: { text: string; className?: string; showLinks?: boolean }) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
   return (
     <div className={cn('flex flex-col gap-2.5 text-[13px] leading-relaxed wrap-anywhere text-text-secondary', className)}>
-      <Blocks blocks={blocks} />
+      <Shown value={showLinks}>
+        <Blocks blocks={blocks} />
+      </Shown>
     </div>
   );
 }

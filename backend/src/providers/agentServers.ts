@@ -11,12 +11,9 @@ export { reconcileServers } from './identity';
 import type { ServerRuntime } from '../types';
 import { getDb } from '../db/database';
 import { getReconciledServers } from './identity';
+import { readContainers } from './reported';
 
 const STALE_THRESHOLD_MS = 60_000;
-
-function safeJson<T>(raw: string, fallback: T): T {
-  try { return JSON.parse(raw) as T; } catch { return fallback; }
-}
 
 /** Detect Docker bridge / internal container IPs that aren't routable on the LAN. */
 function isDockerBridgeIp(ip: string): boolean {
@@ -94,9 +91,7 @@ export function getAgentDockerHostProfiles(
       if (isProxmoxGuest) continue;
     }
 
-    const containers = safeJson<Array<{ id: string; name: string; running: boolean; image: string; ports?: string[] }>>(
-      row.containers_json, [],
-    );
+    const containers = readContainers(row.containers_json);
     if (containers.length === 0) continue;
 
     // If agent reports a Docker bridge IP (172.17.x.x), show parent_ip instead

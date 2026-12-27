@@ -62,6 +62,9 @@ export const SEVERITY_META = {
   critical: { label: 'Critical', text: 'text-crit', dot: 'bg-crit', soft: 'bg-crit/10 text-crit border-crit/20' },
 } as const;
 
+/** What a host is for is no status, so it has no colour. */
+const ROLE_TONE = 'bg-surface-active text-text-secondary border-surface-border';
+
 export const ROLE_META: Record<string, { label: string; dot: string }> = {
   hypervisor: { label: 'Hypervisor', dot: 'bg-accent' },
   vm: { label: 'Virtual Machine', dot: 'bg-primary' },
@@ -90,41 +93,41 @@ export function getSecondaryRole(
   // Hypervisors → show cluster name
   if (role === 'hypervisor') {
     return cluster
-      ? { label: compactClusterLabel(cluster.name), tone: 'bg-crit/15 text-crit border-crit/20' }
-      : { label: 'Proxmox Cluster', tone: 'bg-crit/15 text-crit border-crit/20' };
+      ? { label: compactClusterLabel(cluster.name), tone: ROLE_TONE }
+      : { label: 'Proxmox Cluster', tone: ROLE_TONE };
   }
 
   // VMs with containers running → "CONTAINERS"
   if (profile.containers > 0) {
-    return { label: 'CONTAINERS', tone: 'bg-amber-500/15 text-amber-400 border-amber-500/20' };
+    return { label: 'CONTAINERS', tone: ROLE_TONE };
   }
 
   // VMs without containers → "VIRTUAL MACHINE"
   if (role === 'server') {
-    return { label: 'VIRTUAL MACHINE', tone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/20' };
+    return { label: 'VIRTUAL MACHINE', tone: ROLE_TONE };
   }
 
   // Docker hosts
   if (role === 'docker') {
-    return { label: 'DOCKER HOST', tone: 'bg-blue-500/15 text-blue-400 border-blue-500/20' };
+    return { label: 'DOCKER HOST', tone: ROLE_TONE };
   }
 
   // VMs running containers (new vm/lxc roles)
   if (role === 'vm' || role === 'lxc') {
     if (profile.containers > 0) {
-      return { label: 'CONTAINERS', tone: 'bg-amber-500/15 text-amber-400 border-amber-500/20' };
+      return { label: 'CONTAINERS', tone: ROLE_TONE };
     }
-    return { label: 'VIRTUAL MACHINE', tone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/20' };
+    return { label: 'VIRTUAL MACHINE', tone: ROLE_TONE };
   }
 
   // Storage
   if (role === 'storage') {
-    return { label: 'NAS', tone: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/20' };
+    return { label: 'NAS', tone: ROLE_TONE };
   }
 
   // Gateway/Firewall
   if (role === 'gateway') {
-    return { label: 'GATEWAY', tone: 'bg-teal-500/15 text-teal-400 border-teal-500/20' };
+    return { label: 'GATEWAY', tone: ROLE_TONE };
   }
 
   return null;

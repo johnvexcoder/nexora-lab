@@ -229,7 +229,7 @@ function NodeDetailPanel({
       <div className="flex items-center gap-3">
         <div
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border bg-surface-input"
-          style={{ borderColor: `${statusColor}55` }}
+          style={{ borderColor: `color-mix(in srgb, ${statusColor} 33%, transparent)` }}
         >
           {IconComponent ? (
             <IconComponent size={22} />
@@ -252,7 +252,7 @@ function NodeDetailPanel({
         <span
           className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider"
           style={{
-            backgroundColor: `${statusColor}22`,
+            backgroundColor: `color-mix(in srgb, ${statusColor} 13%, transparent)`,
             color: statusColor,
           }}
         >
@@ -334,7 +334,7 @@ function NodeDetailPanel({
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-text-muted">
               <span>Containers ({containers.length})</span>
-              <span className="text-emerald-400">{runningCount} running</span>
+              <span className="text-success">{runningCount} running</span>
             </div>
             <div className="max-h-28 space-y-1 overflow-y-auto pr-1 text-[11px]">
               {containers.map((c) => (
@@ -348,7 +348,7 @@ function NodeDetailPanel({
                   <span
                     className={cn(
                       'h-1.5 w-1.5 rounded-full',
-                      c.running ? 'bg-emerald-400' : 'bg-crit',
+                      c.running ? 'bg-success' : 'bg-crit',
                     )}
                   />
                 </div>

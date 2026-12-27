@@ -33,7 +33,7 @@ export default function StatusPage() {
 
   const none = error instanceof ApiError && error.status === 404;
   return (
-    <div className="h-dvh overflow-y-auto bg-base">
+    <div tabIndex={0} role="region" aria-label="Status" className="h-dvh overflow-y-auto bg-base outline-hidden">
       <main className="px-4 py-10 sm:px-6 sm:py-16">
         {none ? (
           <Alone icon={<ActivitySquare />} title="There is no status page here" text="Whoever runs this server has not published one." />

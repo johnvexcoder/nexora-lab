@@ -85,7 +85,7 @@ export function ServerCard({ server, index }: { server: ServerRuntime; index: nu
             <>
               <span className="h-2.5 w-px bg-surface-border" />
               <span className="min-w-0 truncate">
-                <span className="text-text-muted/60">on </span>
+                <span className="text-text-muted">on </span>
                 <span className="font-medium text-text-primary">{parentName}</span>
               </span>
             </>
@@ -96,7 +96,7 @@ export function ServerCard({ server, index }: { server: ServerRuntime; index: nu
             profile.category !== 'physical' && (
               <>
                 <span className="h-2.5 w-px bg-surface-border" />
-                <span className="text-text-muted/60">Unknown parent</span>
+                <span className="text-text-muted">Unknown parent</span>
               </>
             )
           )}
@@ -127,9 +127,9 @@ export function ServerCard({ server, index }: { server: ServerRuntime; index: nu
         {/* ── RESOURCE METRICS ───────────────────────────────────── */}
         <div className="mt-2.5 grid grid-cols-4 gap-2">
           <CompactMetric serverId={s.id} label="CPU" icon={Cpu} value={cpuPct} suffix="%" spark={sparklines?.cpu} color="rgb(var(--accent))" tone={cpuPct >= 85 ? 'crit' : cpuPct >= 70 ? 'warn' : 'good'} />
-          <CompactMetric serverId={s.id} label="RAM" icon={MemoryStick} value={ramPct} suffix="%" spark={sparklines?.ram} color="#60A5FA" tone={ramPct >= 85 ? 'crit' : ramPct >= 70 ? 'warn' : 'good'} sub={`${formatBytes(server.ramUsedGb)} / ${formatBytes(s.ramTotalGb)}`} />
-          <CompactMetric serverId={s.id} label="Disk" icon={HardDrive} value={diskPct} suffix="%" spark={sparklines?.disk} color="#F59E0B" tone={diskPct >= 85 ? 'crit' : diskPct >= 70 ? 'warn' : 'good'} sub={`${formatBytes(server.diskUsedGb)} / ${formatBytes(s.diskTotalGb)}`} />
-          <CompactMetric serverId={s.id} label="Temp" icon={Thermometer} value={profile.temperature.value} suffix="°C" spark={sparklines?.temp} color="#F97316" tone={tempTone} unavailable={!profile.temperature.available} />
+          <CompactMetric serverId={s.id} label="RAM" icon={MemoryStick} value={ramPct} suffix="%" spark={sparklines?.ram} color="rgb(var(--series-2))" tone={ramPct >= 85 ? 'crit' : ramPct >= 70 ? 'warn' : 'good'} sub={`${formatBytes(server.ramUsedGb)} / ${formatBytes(s.ramTotalGb)}`} />
+          <CompactMetric serverId={s.id} label="Disk" icon={HardDrive} value={diskPct} suffix="%" spark={sparklines?.disk} color="rgb(var(--series-3))" tone={diskPct >= 85 ? 'crit' : diskPct >= 70 ? 'warn' : 'good'} sub={`${formatBytes(server.diskUsedGb)} / ${formatBytes(s.diskTotalGb)}`} />
+          <CompactMetric serverId={s.id} label="Temp" icon={Thermometer} value={profile.temperature.value} suffix="°C" spark={sparklines?.temp} color="rgb(var(--series-5))" tone={tempTone} unavailable={!profile.temperature.available} />
         </div>
 
         {/* ── OPERATIONAL METRICS ────────────────────────────────── */}
@@ -190,16 +190,14 @@ function CompactMetric({
   const isNa = unavailable || value == null || value === 0;
   return (
     <div className="min-w-0 rounded-lg border border-surface-border/50 bg-surface-input/50 p-2">
-      <div className="flex items-center justify-between gap-1.5">
-        <span className="flex items-center gap-1 text-[9px] uppercase tracking-wider text-text-muted">
-          <Icon className="h-2.5 w-2.5" style={{ color }} />
-          {label}
-        </span>
-        <span className={cn('truncate text-xs font-semibold tabular', tone)}>
-          {isNa ? <span className="text-text-muted">—</span> : <><AnimatedNumber value={displayValue} decimals={displayValue < 10 ? 1 : 0} className="text-text-primary" /><span className="ml-0.5 text-[10px] font-normal text-text-muted">{suffix}</span></>}
-        </span>
+      <div className="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wide text-text-muted">
+        <Icon className="size-3 shrink-0" style={{ color }} aria-hidden="true" />
+        <span className="truncate">{label}</span>
       </div>
-      {sub && <div className="mt-0.5 truncate text-[9px] text-text-muted">{sub}</div>}
+      <div className={cn('mt-0.5 text-sm font-semibold tabular', tone)}>
+        {isNa ? <span className="text-text-muted">—</span> : <><AnimatedNumber value={displayValue} decimals={displayValue < 10 ? 1 : 0} className="text-text-primary" /><span className="ml-0.5 text-[10px] font-normal text-text-muted">{suffix}</span></>}
+      </div>
+      <div className="truncate text-[10px] text-text-muted" title={sub}>{sub ?? '\u00a0'}</div>
       <div className="mt-1" style={{ height: 20 }}>
         {!isNa && <Sparkline data={spark ?? []} color={color} height={20} width={100} id={`${label}-compact-${serverId}`} />}
       </div>
@@ -211,7 +209,7 @@ function MiniMetric({ label, value }: { label: string; value: React.ReactNode })
   return (
     <div className="rounded-sm border border-surface-border bg-surface-input/50 px-1.5 py-1">
       <div className="text-xs font-semibold tabular text-text-primary">{value}</div>
-      <div className="text-[8px] uppercase tracking-widest text-text-muted">{label}</div>
+      <div className="truncate text-[10px] text-text-muted" title={label}>{label}</div>
     </div>
   );
 }

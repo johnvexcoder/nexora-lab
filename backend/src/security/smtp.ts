@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import net from 'node:net';
 import tls from 'node:tls';
+import { distrusted } from './outbound';
 import { getBoolSetting, getIntSetting, getSetting } from './settings';
 
 export interface SmtpConfig {
@@ -10,7 +11,16 @@ export interface SmtpConfig {
   password: string;
   from: string;
   secure: boolean;
+  tls: SmtpTls;
 }
+
+/**
+ * How sure the connection has to be. `verify`: encrypted, and the certificate
+ * proves which server this is. `any`: encrypted, whoever answers. `none`: also
+ * in the clear, when the server offers nothing better.
+ */
+export const SMTP_TLS = ['verify', 'any', 'none'] as const;
+export type SmtpTls = (typeof SMTP_TLS)[number];
 
 /** True when the admin has configured outbound SMTP. */
 export function smtpConfigured(): boolean {
@@ -33,6 +43,7 @@ export function getSmtpConfig(): SmtpConfig {
     password: getSetting('security.smtpPassword'),
     from: getSetting('security.smtpFrom').trim(),
     secure: getBoolSetting('security.smtpSecure'),
+    tls: SMTP_TLS.find((t) => t === getSetting('security.smtpTls')) ?? 'verify',
   };
 }
 
@@ -101,7 +112,7 @@ class SmtpConnection {
   }
 
   /** Go on encrypted. The server says nothing after the handshake. */
-  async startTls(host: string): Promise<void> {
+  async startTls(host: string, mode: SmtpTls): Promise<void> {
     await this.command('STARTTLS');
     this.socket.removeAllListeners();
     this.socket.setTimeout(0);
@@ -111,7 +122,7 @@ class SmtpConnection {
     this.replies = [];
     const plain = this.socket;
     this.socket = await new Promise<net.Socket>((resolve, reject) => {
-      const secure = tls.connect({ socket: plain, ...tlsOptions(host) }, () => resolve(secure));
+      const secure = tls.connect({ socket: plain, ...tlsOptions(host, mode) }, () => resolve(secure));
       secure.setTimeout(TIMEOUT_MS, () => secure.destroy(new Error('the mail server did not answer in time')));
       secure.once('error', reject);
     });
@@ -126,9 +137,8 @@ class SmtpConnection {
   }
 }
 
-/** Mail servers in a homelab rarely have a certificate a public CA signed. */
-function tlsOptions(host: string): tls.ConnectionOptions {
-  return { rejectUnauthorized: false, ...(net.isIP(host) === 0 && { servername: host }) };
+function tlsOptions(host: string, mode: SmtpTls): tls.ConnectionOptions {
+  return { minVersion: 'TLSv1.2', rejectUnauthorized: mode === 'verify', ...(net.isIP(host) === 0 && { servername: host }) };
 }
 
 /** A header value on one line, encoded when it is more than plain ASCII. */
@@ -162,11 +172,13 @@ export async function sendEmail(opts: {
   subject: string;
   text: string;
   secure?: boolean;
+  tls?: SmtpTls;
 }): Promise<void> {
+  const mode = opts.tls ?? 'verify';
   // "Secure" on a port that starts in the clear has always meant STARTTLS here
   const implicitTls = opts.port === 465 || (opts.secure === true && opts.port !== 587 && opts.port !== 25);
   const address = { host: opts.host, port: opts.port };
-  const smtp = new SmtpConnection(implicitTls ? tls.connect({ ...address, ...tlsOptions(opts.host) }) : net.connect(address));
+  const smtp = new SmtpConnection(implicitTls ? tls.connect({ ...address, ...tlsOptions(opts.host, mode) }) : net.connect(address));
   const clean = (value: string) => value.replace(/[\r\n<>]/g, '').trim();
   const [from, to] = [clean(opts.from), clean(opts.to)];
 
@@ -174,8 +186,11 @@ export async function sendEmail(opts: {
     await smtp.reply(); // greeting
     let offers = await smtp.command('EHLO homelab-dashboard');
     if (!implicitTls && /^250[- ]STARTTLS\b/im.test(offers)) {
-      await smtp.startTls(opts.host);
+      await smtp.startTls(opts.host, mode);
       offers = await smtp.command('EHLO homelab-dashboard');
+    } else if (!implicitTls && mode !== 'none') {
+      // Also what somebody in between would make it look like, to read the password
+      throw new Error('it offers no encryption. If that is right for this server, choose "Encrypt only if possible" in the mail settings');
     }
 
     if (opts.user && opts.password) {
@@ -211,6 +226,9 @@ export async function sendEmail(opts: {
     );
     // Delivered; a rude goodbye changes nothing
     await smtp.command('QUIT').catch(() => undefined);
+  } catch (err) {
+    if (distrusted(err)) throw new Error(`its certificate is not trusted (${(err as NodeJS.ErrnoException).code}). If it is your own server, choose "Accept any certificate" in the mail settings`, { cause: err });
+    throw err;
   } finally {
     smtp.close();
   }
@@ -226,6 +244,7 @@ export async function sendOtpEmail(to: string, code: string): Promise<void> {
     user: cfg.user,
     password: cfg.password,
     secure: cfg.secure,
+    tls: cfg.tls,
     from: cfg.from,
     to,
     subject: 'Nexora Lab — verification code',

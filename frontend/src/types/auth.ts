@@ -10,6 +10,8 @@ export interface PublicUser {
   name: string;
   role: Role;
   twoFactorEnabled: boolean;
+  /** False for somebody who signs in with a provider only. */
+  hasPassword: boolean;
   email: string | null;
   emailOtpEnabled: boolean;
   disabled: boolean;
@@ -30,7 +32,6 @@ export interface Modes {
 export interface SessionInfo {
   id: string;
   csrf?: string;
-  tokenSet?: boolean;
 }
 
 export interface MeResponse {
@@ -40,7 +41,51 @@ export interface MeResponse {
   session: SessionInfo;
 }
 
-export type TwoFactorMethod = 'totp' | 'email' | 'question';
+export type TwoFactorMethod = 'totp' | 'email';
+
+/** What the sign-in page offers. */
+export interface SignInOptions {
+  /** `origin`: the address the provider sends people back to. Empty means here. */
+  sso: { name: string; origin: string } | null;
+  passwords: 'everybody' | 'super_admins';
+  /** Whether somebody without an account may look around. */
+  guests: boolean;
+  /** What they get to see, by the names on the Access page. */
+  guestScopes: string[];
+}
+
+export interface StepUpState {
+  /** `none`: this account has nothing to confirm with. */
+  method: 'totp' | 'password' | 'sso' | 'none';
+  until: number | null;
+  provider?: string;
+}
+
+export interface SsoRule {
+  by: 'group' | 'email';
+  value: string;
+  role: Exclude<Role, 'GUEST'>;
+}
+
+export interface SsoConfig {
+  enabled: boolean;
+  name: string;
+  issuer: string;
+  clientId: string;
+  scopes: string;
+  origin: string;
+  groupsClaim: string;
+  rules: SsoRule[];
+  otherwise: 'VIEWER' | 'OPERATOR' | null;
+  createUsers: boolean;
+  passwords: 'everybody' | 'super_admins';
+}
+
+export interface SsoSettingsResponse extends SsoConfig {
+  hasSecret: boolean;
+  callback: string | null;
+  demo: boolean;
+}
 
 export interface LoginResponse {
   user: PublicUser;
@@ -58,6 +103,7 @@ export interface RecoveryStatus {
   email: string | null;
   emailOtpEnabled: boolean;
   smtpConfigured: boolean;
+  twoFactorAvailable: boolean;
 }
 
 export type SettingsMap = Record<string, string>;
@@ -104,31 +150,6 @@ export interface SnapshotMeta {
 
 export type IntegrationKind = string;
 
-export interface IntegrationPublic {
-  id: string;
-  name: string;
-  kind: IntegrationKind;
-  enabled: boolean;
-  configured: boolean;
-  config: Record<string, unknown> | null;
-  secretFields: string[];
-  status: string;
-  lastSuccessAt: number | null;
-  lastErrorAt: number | null;
-  lastError: string | null;
-  updatedAt: number;
-}
-
-export interface IntegrationKindsMap {
-  [kind: string]: { secretFields: string[] };
-}
-
-export interface IntegrationsResponse {
-  integrations: IntegrationPublic[];
-  kinds: IntegrationKindsMap;
-  featureMap: Record<string, boolean>;
-}
-
 export interface AuditEntry {
   ts: number;
   user_id?: string | null;
@@ -163,9 +184,9 @@ export interface SecurityHealth {
 export interface UserSession {
   id: string;
   ip: string | null;
-  user_agent: string | null;
+  /** Such as 'Chrome on Android'. */
+  device: string;
   created_at: number;
   last_active_at: number;
   expires_at: number;
-  revoked: number;
 }

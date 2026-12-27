@@ -71,13 +71,13 @@ export function AuditLog() {
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
-          <Select value={action} onChange={(e) => setAction(e.target.value)}>
+          <Select aria-label="Action" value={action} onChange={(e) => setAction(e.target.value)}>
             <option value="">All actions</option>
             {actionsData?.actions.map((a) => (
               <option key={a} value={a}>{a}</option>
             ))}
           </Select>
-          <Select value={result} onChange={(e) => setResult(e.target.value)}>
+          <Select aria-label="Result" value={result} onChange={(e) => setResult(e.target.value)}>
             <option value="">All results</option>
             <option value="success">success</option>
             <option value="failure">failure</option>

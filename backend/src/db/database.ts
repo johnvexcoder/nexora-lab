@@ -36,11 +36,26 @@ export interface NotificationRow {
   incident_id: number | null;
 }
 
+/** Files from before Nexora looked after this may be readable for everybody on the machine. */
+function closeToOthers(dir: string): void {
+  for (const name of fs.readdirSync(dir)) {
+    if (!/\.db(-wal|-shm)?$|^secrets\.key|^\.admin-initial/.test(name)) continue;
+    try {
+      const file = path.join(dir, name);
+      const { mode } = fs.statSync(file);
+      if (mode & 0o077) fs.chmodSync(file, mode & 0o700);
+    } catch {
+      // On a volume that knows no permissions
+    }
+  }
+}
+
 export function getDb(): Database.Database {
   if (db) return db;
 
   const dataDir = config.dataDir;
-  if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+  if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  closeToOthers(dataDir);
 
   try {
     fs.accessSync(dataDir, fs.constants.W_OK);
@@ -400,6 +415,22 @@ function migrate(database: Database.Database): void {
     database.exec('ALTER TABLE users ADD COLUMN email_otp_enabled INTEGER NOT NULL DEFAULT 0');
   }
 
+  // Accounts that came through single sign-on have no password of their own.
+  if (!hasColumn('no_password')) database.exec('ALTER TABLE users ADD COLUMN no_password INTEGER NOT NULL DEFAULT 0');
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS sso_identities (
+      issuer TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      managed INTEGER NOT NULL DEFAULT 0,  -- made by signing in: the provider decides about the role
+      label TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      last_login_at INTEGER NOT NULL,
+      PRIMARY KEY (issuer, subject)
+    );
+    CREATE INDEX IF NOT EXISTS idx_sso_identities_user ON sso_identities(user_id);
+  `);
+
   // Agent table incremental migrations (v2 plugin support).
   const agentColumns = database.prepare('PRAGMA table_info(agents)').all() as Array<{ name: string }>;
   const hasAgentCol = (name: string) => agentColumns.some((c) => c.name === name);
@@ -586,6 +617,134 @@ function migrate(database: Database.Database): void {
       total REAL NOT NULL,        -- minutes it was looked at
       simulated INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (item, day, simulated)
+    );
+  `);
+
+  // API tokens (src/security/tokens.ts)
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS api_tokens (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      prefix TEXT NOT NULL,       -- how it begins, to tell them apart
+      hash TEXT NOT NULL UNIQUE,
+      scopes TEXT NOT NULL,       -- JSON
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER,
+      last_used_at INTEGER,
+      last_ip TEXT,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+  `);
+
+  // Sites (src/sites)
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS agent_places (
+      place    TEXT PRIMARY KEY,
+      agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+      since    INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sites (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      simulated INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS site_hosts (
+      host TEXT PRIMARY KEY,
+      site_id TEXT NOT NULL,
+      FOREIGN KEY (site_id) REFERENCES sites(id) ON DELETE CASCADE
+    );
+  `);
+
+  // Browsers that get notifications (src/push)
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS push_devices (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      session_id TEXT NOT NULL,   -- signing that one out ends the notifications
+      endpoint TEXT NOT NULL UNIQUE,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      label TEXT NOT NULL,
+      wishes TEXT NOT NULL,       -- JSON
+      created_at INTEGER NOT NULL,
+      last_sent_at INTEGER,
+      error TEXT,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_push_devices_user ON push_devices(user_id);
+  `);
+
+  // The copilot and AI agents (src/ai)
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS ai_connections (
+      id TEXT PRIMARY KEY,
+      provider TEXT NOT NULL,     -- anthropic, openai, ollama, … (ai/providers)
+      name TEXT NOT NULL,
+      url TEXT NOT NULL,
+      model TEXT NOT NULL,
+      key TEXT,                   -- encrypted
+      active INTEGER NOT NULL DEFAULT 0,
+      test TEXT,                  -- JSON: how the last test of exactly these settings went
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ai_chats (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      messages TEXT NOT NULL,     -- JSON
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      simulated INTEGER NOT NULL DEFAULT 0,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_chats_user ON ai_chats(user_id, updated_at);
+    CREATE TABLE IF NOT EXISTS ai_suggestions (
+      id TEXT PRIMARY KEY,
+      what TEXT NOT NULL,         -- JSON: the action or the runbook
+      label TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      by TEXT NOT NULL,
+      source TEXT NOT NULL,
+      status TEXT NOT NULL,       -- open, approved, dismissed, expired
+      decided_by TEXT,
+      decided_at INTEGER,
+      outcome TEXT,               -- id of the operation or number of the run
+      created_at INTEGER NOT NULL,
+      simulated INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_suggestions_created ON ai_suggestions(created_at);
+    CREATE TABLE IF NOT EXISTS incident_summaries (
+      incident_id INTEGER PRIMARY KEY,
+      text TEXT NOT NULL,
+      model TEXT NOT NULL,
+      state TEXT NOT NULL,        -- what the incident looked like then
+      from_logs INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (incident_id) REFERENCES incidents(id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS digests (
+      day TEXT NOT NULL,
+      digest TEXT NOT NULL,       -- JSON
+      created_at INTEGER NOT NULL,
+      simulated INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (day, simulated)
+    );
+    CREATE TABLE IF NOT EXISTS ai_questions (
+      user_id TEXT NOT NULL,
+      at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_questions_user ON ai_questions(user_id, at);
+    CREATE TABLE IF NOT EXISTS ai_usage (
+      day TEXT NOT NULL,
+      connection_id TEXT NOT NULL,
+      requests INTEGER NOT NULL DEFAULT 0,
+      input INTEGER NOT NULL DEFAULT 0,
+      output INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (day, connection_id)
     );
   `);
 }

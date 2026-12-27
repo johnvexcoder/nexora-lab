@@ -1,6 +1,6 @@
 /**
- * The part of Markdown that notes need: headings, lists, quotes, code, rules,
- * bold, italic, code and links. It becomes data, never HTML, so nothing that
+ * The part of Markdown that notes need: headings, lists, quotes, code, tables,
+ * rules, bold, italic, code and links. It becomes data, never HTML, so nothing that
  * somebody writes can turn into a script.
  */
 
@@ -12,6 +12,7 @@ export type Block =
   | { kind: 'list'; ordered: boolean; start: number; items: Array<{ children: Inline[]; checked: boolean | null; nested: Block[] }> }
   | { kind: 'quote'; children: Block[] }
   | { kind: 'code'; text: string }
+  | { kind: 'table'; head: Inline[][]; right: boolean[]; rows: Inline[][][] }
   | { kind: 'rule' };
 
 /** Addresses that may be followed: nothing that could run something. */
@@ -64,6 +65,15 @@ const HEADING = /^(#{1,6})\s+(.+?)\s*#*$/;
 const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const FENCE = /^\s*```/;
+const DIVIDER = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+
+/** The cells of one line of a table; `\\|` is a bar in the text. */
+function cells(line: string): string[] {
+  const parts = line.trim().replace(/^\|/, '').split(/(?<!\\)\|/).map((c) => c.trim().replaceAll('\\|', '|'));
+  if (parts.at(-1) === '') parts.pop();
+  return parts;
+}
+const startsTable = (lines: string[], i: number) => lines[i].includes('|') && i + 1 < lines.length && lines[i + 1].includes('-') && DIVIDER.test(lines[i + 1]) && cells(lines[i]).length === cells(lines[i + 1]).length;
 
 export function parseMarkdown(text: string, depth = 0): Block[] {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
@@ -84,6 +94,15 @@ export function parseMarkdown(text: string, depth = 0): Block[] {
       const m = HEADING.exec(line)!;
       out.push({ kind: 'heading', level: Math.min(3, m[1].length) as 1 | 2 | 3, children: inline(m[2]) });
       i++;
+    } else if (startsTable(lines, i)) {
+      const head = cells(line);
+      const right = cells(lines[i + 1]).map((c) => c.endsWith(':'));
+      const rows: Inline[][][] = [];
+      for (i += 2; i < lines.length && lines[i].trim() && lines[i].includes('|'); i++) {
+        const row = cells(lines[i]);
+        rows.push(head.map((_h, n) => inline(row[n] ?? '')));
+      }
+      out.push({ kind: 'table', head: head.map((h) => inline(h)), right, rows });
     } else if (/^\s*>/.test(line) && depth < 4) {
       const from = i;
       while (i < lines.length && /^\s*>/.test(lines[i])) i++;
@@ -112,7 +131,7 @@ export function parseMarkdown(text: string, depth = 0): Block[] {
       out.push(list);
     } else {
       const from = i++;
-      while (i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !RULE.test(lines[i]) && !ITEM.test(lines[i]) && !/^\s*>/.test(lines[i])) i++;
+      while (i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !RULE.test(lines[i]) && !ITEM.test(lines[i]) && !/^\s*>/.test(lines[i]) && !startsTable(lines, i)) i++;
       out.push({ kind: 'paragraph', children: inline(lines.slice(from, i).map((l) => l.trim()).join('\n')) });
     }
   }

@@ -34,6 +34,8 @@ export type Permission =
   | 'runbooks.view'
   | 'runbooks.run'
   | 'runbooks.manage'
+  /** Ask the copilot. Each question may cost money. */
+  | 'ai.use'
   /** Open a shell on a host, and watch recordings. Administrators only. */
   | 'terminal.open'
   | 'users.view'
@@ -85,6 +87,7 @@ const ROLE_PERMISSIONS: Record<Role, readonly string[]> = {
     'logs.view',
     'runbooks.view',
     'runbooks.run',
+    'ai.use',
   ],
   ADMIN: ['*'],
   SUPER_ADMIN: ['*'],
@@ -140,6 +143,7 @@ export const ALL_PERMISSIONS: Permission[] = [
   'runbooks.view',
   'runbooks.run',
   'runbooks.manage',
+  'ai.use',
   'terminal.open',
   'users.view',
   'users.manage',

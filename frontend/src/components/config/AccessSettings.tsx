@@ -8,6 +8,7 @@ import { Toggle, Input, Field } from '@/components/ui/forms';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
+import { useProven } from '@/hooks/useProven';
 import { cn } from '@/lib/utils';
 import { SYSTEM_TAGS } from '@/lib/constants';
 
@@ -42,6 +43,7 @@ export function AccessSettings() {
   const [unlockPassword, setUnlockPassword] = useState('');
   const [unlockError, setUnlockError] = useState<string | null>(null);
   const [unlockOpen, setUnlockOpen] = useState(false);
+  const { proven, dialog } = useProven('Ending the emergency lock lets everybody change things again.');
 
   const { data } = useQuery({
     queryKey: ['admin', 'settings'],
@@ -124,8 +126,9 @@ export function AccessSettings() {
     setUnlockError(null);
     await unlockSave.run(async () => {
       try {
-        await endpoints.admin.emergency.unlock(unlockPassword);
+        await proven(() => endpoints.admin.emergency.unlock(unlockPassword));
         setUnlockPassword('');
+        setUnlockOpen(false);
         const me = await endpoints.auth.me();
         setSession(me);
       } catch (err) {
@@ -152,10 +155,11 @@ export function AccessSettings() {
           onChange={() => void saveGuest(!guestEnabled)}
         />
 
-        <div className={cn('rounded-xl border border-surface-border/70 bg-surface-input p-4', !guestEnabled && 'opacity-50 pointer-events-none')}>
+        <div inert={!guestEnabled} className={cn('rounded-xl border border-surface-border/70 bg-surface-input p-4', !guestEnabled && 'opacity-50')}>
           <div className="mb-3 text-xs font-semibold uppercase tracking-wider text-text-muted">
             Guest scopes
           </div>
+          <p className="mb-3 text-xs leading-relaxed text-text-muted">What isn't ticked is left out before anything is sent: such figures show as 0 or a dash, and without VMs or containers they don't appear at all. Logs and notifications are shown whole, so they can name any host, VM or container.</p>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {GUEST_SCOPES.map((scope) => {
               const checked = scopes.includes(scope.id);
@@ -238,7 +242,7 @@ export function AccessSettings() {
           label="Read-only mode"
           description="Blocks every mutating API call system-wide (except login, logout and password changes)."
         >
-          <Toggle checked={readOnly} onChange={() => void toggleReadOnly()} />
+          <Toggle name="Read-only mode" checked={readOnly} onChange={() => void toggleReadOnly()} />
         </Row>
 
         <Row
@@ -246,6 +250,7 @@ export function AccessSettings() {
           description="Keeps monitoring and dashboards up but blocks all mutations."
         >
           <Toggle
+            name="Safe mode"
             checked={modes?.safeMode ?? false}
             onChange={() => void toggleSafeMode()}
             disabled={inLock}
@@ -266,8 +271,8 @@ export function AccessSettings() {
             {isSuper ? (
               <div className="mt-3 flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs text-text-muted">Confirm your password to unlock the system.</span>
-                  <Button variant="outline" size="sm" onClick={() => { setUnlockError(null); setUnlockPassword(''); setUnlockOpen(true); }} disabled={unlockSave.busy}>
+                  <span className="text-xs text-text-muted">Confirm that it is you to unlock the system.</span>
+                  <Button variant="outline" size="sm" onClick={() => { setUnlockError(null); setUnlockPassword(''); if (user?.hasPassword) setUnlockOpen(true); else void unlock(); }} disabled={unlockSave.busy}>
                     <Lock className="h-3.5 w-3.5" /> Unlock
                   </Button>
                 </div>
@@ -304,6 +309,8 @@ export function AccessSettings() {
               : 'System is fully operational.'}
         </div>
       </Section>
+
+      {dialog}
 
       {/* Emergency unlock modal */}
       <Modal

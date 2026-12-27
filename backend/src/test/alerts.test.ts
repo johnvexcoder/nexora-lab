@@ -738,7 +738,7 @@ describe('channels', () => {
 
 describe('mail', () => {
   /** Speaks as real servers do: many lines at once, and secrets only after STARTTLS. */
-  function mailServer(credentials: { key: string; cert: string }) {
+  function mailServer(credentials: { key: string; cert: string }, encrypts = true) {
     const seen: string[] = [];
     let secure = false;
     const converse = (socket: net.Socket) => {
@@ -755,14 +755,14 @@ describe('mail', () => {
             if (line !== '.') continue;
             body = false;
             socket.write('250 2.0.0 queued\r\n');
-          } else if (line.startsWith('EHLO')) socket.write(`250-mail.test\r\n250-SIZE 1000\r\n${secure ? '250-AUTH PLAIN LOGIN' : '250-STARTTLS'}\r\n250 8BITMIME\r\n`);
+          } else if (line.startsWith('EHLO')) socket.write(`250-mail.test\r\n250-SIZE 1000\r\n${secure || !encrypts ? '250-AUTH PLAIN LOGIN' : '250-STARTTLS'}\r\n250 8BITMIME\r\n`);
           else if (line === 'STARTTLS') {
             socket.write('220 go ahead\r\n');
             socket.removeAllListeners('data');
             secure = true;
             converse(new tls.TLSSocket(socket, { isServer: true, ...credentials }));
             return;
-          } else if (!secure) socket.write('530 5.7.0 Must issue a STARTTLS command first\r\n');
+          } else if (!secure && encrypts) socket.write('530 5.7.0 Must issue a STARTTLS command first\r\n');
           else if (line === 'AUTH LOGIN') socket.write('334 VXNlcm5hbWU6\r\n');
           else if (line === Buffer.from('bot').toString('base64')) socket.write('334 UGFzc3dvcmQ6\r\n');
           else if (line === Buffer.from('pw').toString('base64')) socket.write('235 ok\r\n');
@@ -788,7 +788,7 @@ describe('mail', () => {
     const { srv, seen } = mailServer({ key: keyPem, cert: certPem });
     await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
     try {
-      const opts = { host: '127.0.0.1', port: (srv.address() as AddressInfo).port, user: 'bot', password: 'pw', from: 'lab@test.lan' };
+      const opts = { host: '127.0.0.1', port: (srv.address() as AddressInfo).port, user: 'bot', password: 'pw', from: 'lab@test.lan', tls: 'any' as const };
       const text = `${'line '.repeat(60)}\n.\nend`;
       await smtp.sendEmail({ ...opts, to: 'me@test.lan', subject: '🔴 Down: web\r\nBcc: evil@test.lan', text });
       assert.ok(seen.includes('MAIL FROM:<lab@test.lan>') && seen.includes('RCPT TO:<me@test.lan>'));
@@ -804,6 +804,32 @@ describe('mail', () => {
     } finally {
       srv.close();
     }
+  });
+
+  it('gives the password only to a server it can be sure about', async () => {
+    const { getServerCredentials } = await import('../security/agentPki');
+    const { keyPem, certPem } = getServerCredentials();
+    const password = Buffer.from('pw').toString('base64');
+    const attempt = async (encrypts: boolean, tls?: 'verify' | 'any' | 'none') => {
+      const { srv, seen } = mailServer({ key: keyPem, cert: certPem }, encrypts);
+      await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+      const result = await smtp
+        .sendEmail({ host: '127.0.0.1', port: (srv.address() as AddressInfo).port, user: 'bot', password: 'pw', from: 'lab@test.lan', to: 'me@test.lan', subject: 'x', text: 'x', tls })
+        .then(() => 'sent', (err: Error) => err.message);
+      srv.close();
+      return { result, told: seen.includes(password) };
+    };
+    // Without a choice, it is the strict one
+    const stranger = await attempt(true);
+    assert.match(stranger.result, /certificate is not trusted/);
+    assert.equal(stranger.told, false);
+    for (const mode of ['verify', 'any'] as const) {
+      const clear = await attempt(false, mode);
+      assert.match(clear.result, /offers no encryption/);
+      assert.equal(clear.told, false);
+    }
+    assert.deepEqual(await attempt(true, 'any'), { result: 'sent', told: true });
+    assert.deepEqual(await attempt(false, 'none'), { result: 'sent', told: true });
   });
 });
 
@@ -836,7 +862,7 @@ describe('alerts API', () => {
   });
 
   it('puts what agents report into words', async () => {
-    const { readable } = await import('../routes/alerts');
+    const { readable } = await import('../alerts/timeline');
     assert.equal(readable('cpu_high is 96.2% (high)'), 'CPU high, 96.2%');
     assert.equal(readable('max_temp is 61°C (normal)'), 'Highest temperature back to normal, 61°C');
     assert.equal(readable('Disk sda is failing (high)'), 'Disk sda is failing (high)');

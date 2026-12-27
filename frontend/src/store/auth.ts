@@ -1,16 +1,18 @@
 import { create } from 'zustand';
 import { endpoints } from '@/api/endpoints';
-import { setCsrfToken } from '@/api/client';
-import { ApiError } from '@/api/client';
-import type { LoginResponse, MeResponse, Modes, Permission, PublicUser, TwoFactorMethod } from '@/types/auth';
+import { ApiError, setCsrfToken } from '@/api/client';
+import { signInProblem } from '@/lib/signIn';
+import type { MeResponse, Modes, Permission, PublicUser, TwoFactorMethod } from '@/types/auth';
 
-export type AuthStatus = 'loading' | 'authenticated' | 'anonymous';
+/** `unreachable`: nobody answers, so who is signed in can't be known. */
+export type AuthStatus = 'loading' | 'authenticated' | 'anonymous' | 'unreachable';
 
 export interface LoginResult {
   ok: boolean;
   twoFactorRequired?: boolean;
   twoFactorToken?: string;
   twoFactorMethods?: TwoFactorMethod[];
+  /** In words, for whoever tries to sign in. */
   error?: string;
 }
 
@@ -20,7 +22,11 @@ interface AuthState {
   permissions: Permission[];
   modes: Modes | null;
   csrf: string | null;
+  /** The session ended while somebody was working. What they see stays until they sign in again. */
+  expired: boolean;
 
+  /** A request was refused: is anybody still signed in? */
+  recheck: () => Promise<void>;
   bootstrap: () => Promise<void>;
   login: (
     username: string,
@@ -41,8 +47,11 @@ function applySession(state: AuthState, data: MeResponse): void {
   state.modes = data.modes;
   state.csrf = data.session?.csrf ?? state.csrf;
   state.status = 'authenticated';
+  state.expired = false;
   setCsrfToken(state.csrf);
 }
+
+let rechecking = false;
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   status: 'loading',
@@ -50,6 +59,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   permissions: [],
   modes: null,
   csrf: null,
+  expired: false,
+
+  recheck: async () => {
+    if (get().status !== 'authenticated' || rechecking) return;
+    rechecking = true;
+    try {
+      await endpoints.auth.me();
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.status !== 401) return;
+      // The person and their permissions stay, or the page behind the sign-in would change
+      set({ status: 'anonymous', expired: true, csrf: null });
+      setCsrfToken(null);
+    } finally {
+      rechecking = false;
+    }
+  },
 
   bootstrap: async () => {
     try {
@@ -57,8 +82,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const state = get();
       applySession(state, data);
       set({ ...state });
-    } catch {
-      set({ status: 'anonymous', user: null, permissions: [], modes: null, csrf: null });
+    } catch (err) {
+      // The proxy answers with 502 to 504 while the server behind it is away
+      const silent = !(err instanceof ApiError) || (err.status >= 502 && err.status <= 504);
+      set({ status: silent ? 'unreachable' : 'anonymous', user: null, permissions: [], modes: null, csrf: null });
       setCsrfToken(null);
     }
   },
@@ -80,9 +107,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       set({ ...state });
       return { ok: true };
     } catch (err) {
-      const message =
-        err instanceof ApiError ? err.message : 'server_unreachable';
-      return { ok: false, error: message };
+      return { ok: false, error: signInProblem(err) };
     }
   },
 
@@ -102,7 +127,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   clear: () => {
-    set({ status: 'anonymous', user: null, permissions: [], modes: null, csrf: null });
+    set({ expired: false, status: 'anonymous', user: null, permissions: [], modes: null, csrf: null });
     setCsrfToken(null);
   },
 

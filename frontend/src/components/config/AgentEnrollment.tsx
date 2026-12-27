@@ -281,9 +281,9 @@ function TokenReveal({ created, onClose }: { created: { token: string; label: st
   const insecure = isPlainHttpLan(apiUrl);
   const flag = insecure ? ' --allow-insecure-http' : '';
   const [logs, setLogs] = useState(false);
-  const install = `curl -fsSL ${GET_SH} \\\n  | sudo NEXORA_ENROLL_TOKEN=${created.token} sh -s -- --dashboard-url ${apiUrl}${flag}${logs ? ' --logs' : ''}`;
-  const manual = `echo '${created.token}' | sudo nexora-agent enroll --url ${apiUrl} --token-file -${flag}\nsudo systemctl restart nexora-agent`;
-  const [tab, setTab] = useState<'install' | 'manual' | 'token'>('install');
+  const install = `curl -fsSL ${GET_SH} \\\n  | sudo sh -s -- --dashboard-url ${apiUrl}${flag}${logs ? ' --logs' : ''}`;
+  const manual = `sudo nexora-agent enroll --url ${apiUrl}${flag}\nsudo systemctl restart nexora-agent`;
+  const [tab, setTab] = useState<'install' | 'manual'>('install');
 
   return (
     <div>
@@ -300,7 +300,7 @@ function TokenReveal({ created, onClose }: { created: { token: string; label: st
         </button>
       </div>
       <div className="mt-3 flex gap-1 rounded-lg bg-overlay/5 p-0.5 text-xs">
-        {([['install', 'Install and enroll'], ['manual', 'Agent already installed'], ['token', 'Token only']] as const).map(([id, text]) => (
+        {([['install', 'Install and enroll'], ['manual', 'Agent already installed']] as const).map(([id, text]) => (
           <button
             key={id}
             type="button"
@@ -312,7 +312,10 @@ function TokenReveal({ created, onClose }: { created: { token: string; label: st
         ))}
       </div>
       <div className="mt-2">
-        <CopyBlock text={tab === 'install' ? install : tab === 'manual' ? manual : created.token} />
+        <p className="mb-1 text-xs text-text-secondary">1. Run this on the host</p>
+        <CopyBlock text={tab === 'install' ? install : manual} />
+        <p className="mb-1 mt-3 text-xs text-text-secondary">2. Paste the token when it asks. It stays hidden while you do.</p>
+        <CopyBlock text={created.token} />
       </div>
       {tab === 'install' && (
         <label className="mt-2 flex cursor-pointer items-start gap-2 text-xs text-text-secondary">

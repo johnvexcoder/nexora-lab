@@ -122,7 +122,7 @@ before(async () => {
   const jar = login.headers.getSetCookie().map((c) => c.split(';')[0]);
   cookie = jar.join('; ');
   csrf = decodeURIComponent(jar.find((c) => c.startsWith('csrf='))?.split('=')[1] ?? '');
-  const created = await api('/api/agent/', { method: 'POST', body: JSON.stringify({ hostId: HOST, hostName: 'box1' }) });
+  const created = await api('/api/admin/agents', { method: 'POST', body: JSON.stringify({ hostId: HOST, hostName: 'box1' }) });
   agentKey = created.json.apiKey ?? created.json.key;
   assert.ok(agentKey, `no agent key in ${JSON.stringify(created)}`);
 });

@@ -114,6 +114,19 @@ export interface TokenRow {
   revoked_at: number | null;
 }
 
+/** Tokens that are still waiting for a host, under a new key. */
+export function reencryptEnrollments(oldKey: Buffer, newKey: Buffer): number {
+  const db = getDb();
+  const rows = db.prepare('SELECT id, secret_enc FROM agent_enrollment_tokens').all() as Array<{ id: string; secret_enc: string }>;
+  for (const { id, secret_enc } of rows) {
+    const secret = decryptSecret(secret_enc, oldKey);
+    // One that can't be read is of no use to anybody, so it must not hold up the others
+    if (secret === null) db.prepare('DELETE FROM agent_enrollment_tokens WHERE id = ?').run(id);
+    else db.prepare('UPDATE agent_enrollment_tokens SET secret_enc = ? WHERE id = ?').run(encryptSecret(secret, newKey), id);
+  }
+  return rows.length;
+}
+
 export function tokenStatus(t: TokenRow, now = Date.now()): 'active' | 'expired' | 'used' | 'revoked' {
   if (t.revoked_at) return 'revoked';
   if (t.uses >= t.max_uses) return 'used';

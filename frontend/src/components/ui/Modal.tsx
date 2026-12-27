@@ -16,6 +16,9 @@ type ModalSize = keyof typeof SIZES;
 
 const FOCUSABLE = 'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/** Dialogs on top of each other: keys are for the topmost. */
+const stack: object[] = [];
+
 interface ModalProps {
   open: boolean;
   onClose: () => void;
@@ -56,6 +59,8 @@ export function Modal({
   useEffect(() => {
     if (!open) return;
 
+    const me = {};
+    stack.push(me);
     lastFocus.current = document.activeElement as HTMLElement | null;
     const panel = panelRef.current;
     const initial = panel?.querySelector<HTMLElement>('input, select, textarea');
@@ -63,9 +68,9 @@ export function Modal({
 
     const onKey = (e: KeyboardEvent) => {
       // A menu or picker open on top closes first
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || stack.at(-1) !== me) return;
       if (e.key === 'Escape') {
-        e.stopPropagation();
+        e.stopImmediatePropagation();
         onCloseRef.current();
         return;
       }
@@ -90,6 +95,7 @@ export function Modal({
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
+      stack.splice(stack.indexOf(me), 1);
       lastFocus.current?.focus();
     };
   }, [open]);

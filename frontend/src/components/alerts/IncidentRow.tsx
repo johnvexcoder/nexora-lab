@@ -16,6 +16,13 @@ export function IncidentRow({ incident: i, now, onAcknowledge, busy }: { inciden
     i.status === 'acknowledged' && `acknowledged by ${i.acknowledgedBy}`,
   ].filter(Boolean);
 
+  const acknowledge = i.status === 'open' && onAcknowledge && (
+    // Above the link that covers the row
+    <Button variant="outline" size="xs" className="relative" disabled={busy} onClick={() => onAcknowledge(i.id)}>
+      Acknowledge
+    </Button>
+  );
+
   return (
     <li className="group relative flex items-start gap-3 px-4 py-2.5 transition-colors hover:bg-surface-hover/60">
       <SeverityIcon severity={i.severity} resolved={resolved} className="mt-0.5" />
@@ -27,13 +34,9 @@ export function IncidentRow({ incident: i, now, onAcknowledge, busy }: { inciden
           {i.title}
         </Link>
         <p className="mt-0.5 text-xs text-text-muted">{facts.join(' · ')}</p>
+        {acknowledge && <div className="mt-2 sm:hidden">{acknowledge}</div>}
       </div>
-      {i.status === 'open' && onAcknowledge && (
-        // Above the link that covers the row
-        <Button variant="outline" size="xs" className="relative" disabled={busy} onClick={() => onAcknowledge(i.id)}>
-          Acknowledge
-        </Button>
-      )}
+      {acknowledge && <div className="hidden sm:block">{acknowledge}</div>}
       <span className="w-20 shrink-0 pt-0.5 text-right text-xs text-text-secondary tabular">{formatSpan((i.resolvedAt ?? now) - i.openedAt)}</span>
     </li>
   );

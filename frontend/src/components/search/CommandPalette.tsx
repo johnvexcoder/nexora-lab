@@ -1,19 +1,22 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Command } from 'cmdk';
-import { Bell, CornerDownLeft, Keyboard, LayoutGrid, Moon, PanelLeft, Rows3, ScrollText, Search, Server, Sun, Zap } from 'lucide-react';
+import { Bell, CornerDownLeft, Keyboard, LayoutGrid, MapPin, Moon, Newspaper, PanelLeft, Rows3, ScrollText, Search, Server, Sparkles, Sun, Zap } from 'lucide-react';
 import { endpoints } from '@/api/endpoints';
 import { StatusDot } from '@/components/ui/Status';
-import { Kbd } from '@/components/ui/primitives';
+import { Kbd, MOD_KEY } from '@/components/ui/primitives';
 import { useBoards } from '@/hooks/useBoards';
+import { useCopilotInfo, useCopilotOffer } from '@/hooks/useCopilot';
 import { useSavedLogQueries } from '@/hooks/useLogs';
 import { useNavGroups } from '@/hooks/useNavigation';
 import { useTelemetry } from '@/hooks/useTelemetry';
 import { fieldFilter } from '@/lib/logQuery';
 import { logsPath } from '@/lib/logs';
 import { cn } from '@/lib/utils';
+import { useSites } from '@/hooks/useSites';
 import { useAuthStore } from '@/store/auth';
+import { useCopilotStore } from '@/store/copilot';
 import { useTheme } from '@/store/theme';
 import { useUiStore } from '@/store/ui';
 import type { SearchResults } from '@/types';
@@ -31,6 +34,9 @@ function filter(value: string, search: string, keywords?: string[]): number {
   if (words.every((w) => hay.includes(w))) return hay.startsWith(words[0] ?? '') ? 1 : 0.8;
   return 0;
 }
+
+/** Rather something to ask than something to find. */
+const looksLikeQuestion = (text: string) => text.endsWith('?') || text.split(/\s+/).length >= 3;
 
 function Item({
   value,
@@ -98,7 +104,12 @@ export function CommandPalette() {
 
   const canReadLogs = useAuthStore((s) => s.has)('logs.view');
   const { data: saved } = useSavedLogQueries(open && canReadLogs);
+  const canOperate = useAuthStore((s) => s.has)('runbooks.view');
+  const offered = useCopilotOffer();
+  const answers = useCopilotInfo().data?.state;
+  const canAsk = offered && (answers === 'ready' || answers === 'demo');
   const boards = useBoards(open).data?.boards ?? [];
+  const sites = useSites().data?.sites ?? [];
   // Only once logs are what is being asked for, or every host shows up twice
   const wantsLogs = canReadLogs && /^logs?\b/i.test(trimmed);
 
@@ -106,6 +117,18 @@ export function CommandPalette() {
     () => [...servers].sort((a, b) => a.spec.name.localeCompare(b.spec.name)),
     [servers],
   );
+
+  // The best match is the choice, whatever arrives later, until somebody moves it
+  const [choice, setChoice] = useState('');
+  const moved = useRef(false);
+  useEffect(() => {
+    moved.current = false;
+  }, [open, trimmed]);
+  useEffect(() => {
+    if (!open || moved.current) return;
+    const frame = requestAnimationFrame(() => setChoice(document.querySelector('[cmdk-item]:not([aria-disabled="true"])')?.getAttribute('data-value') ?? ''));
+    return () => cancelAnimationFrame(frame);
+  }, [open, trimmed, data, hosts.length]);
 
   function run(action: () => void) {
     setOpen(false);
@@ -118,6 +141,14 @@ export function CommandPalette() {
       onOpenChange={setOpen}
       label="Command palette"
       filter={filter}
+      value={choice}
+      onValueChange={setChoice}
+      onKeyDown={(e) => {
+        if (/^(Arrow|Home|End)/.test(e.key)) moved.current = true;
+      }}
+      onPointerMove={() => {
+        moved.current = true;
+      }}
       loop
       overlayClassName="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] data-[state=open]:animate-fade-in"
       contentClassName="fixed left-1/2 top-[12vh] z-50 w-[min(640px,calc(100vw-1.5rem))] -translate-x-1/2 overflow-hidden rounded-2xl border border-surface-border bg-surface-elevated shadow-popover data-[state=open]:animate-fade-in"
@@ -134,6 +165,21 @@ export function CommandPalette() {
       </div>
 
       <Command.List className="max-h-[min(440px,calc(100dvh-14rem))] overflow-y-auto overscroll-contain py-1">
+        {canAsk && trimmed.length > 0 && looksLikeQuestion(trimmed) && (
+          <Command.Group heading="Copilot" className={GROUP}>
+            <Item
+              value={`remote:ask ${trimmed}`}
+              onSelect={() => run(() => {
+                const copilot = useCopilotStore.getState();
+                copilot.show();
+                void copilot.ask(trimmed);
+              })}
+              icon={<Sparkles />}
+              title={`Ask “${trimmed}”`}
+            />
+          </Command.Group>
+        )}
+
         <Command.Empty className="flex flex-col items-center gap-1 py-12 text-center">
           <span className="text-[13px] text-text-secondary">No results for “{trimmed}”</span>
           <span className="text-xs text-text-muted">Try a host name, IP address or page.</span>
@@ -180,6 +226,14 @@ export function CommandPalette() {
                   </span>
                 }
               />
+            ))}
+          </Command.Group>
+        )}
+
+        {sites.length > 0 && (
+          <Command.Group heading="Sites" className={GROUP}>
+            {sites.map((s) => (
+              <Item key={s.id} value={`site ${s.name} ${s.id}`} keywords={[s.note]} onSelect={() => run(() => navigate(`/servers?site=${s.id}`))} icon={<MapPin />} title={s.name} subtitle={`${s.total} host${s.total === 1 ? '' : 's'}${s.offline ? `, ${s.offline} offline` : ''}`} />
             ))}
           </Command.Group>
         )}
@@ -238,6 +292,12 @@ export function CommandPalette() {
           </Command.Group>
         )}
 
+        {canOperate && (
+          <Command.Group heading="Reports" className={GROUP}>
+            <Item value="daily digest" keywords={['summary', 'yesterday', 'last 24 hours', 'report']} onSelect={() => run(() => navigate('/digest'))} icon={<Newspaper />} title="Daily digest" subtitle="What the last 24 hours were like" />
+          </Command.Group>
+        )}
+
         {remote.actions.length > 0 && (
           <Command.Group heading="Quick actions" className={GROUP}>
             {remote.actions.map((a) => (
@@ -250,6 +310,12 @@ export function CommandPalette() {
                 subtitle={a.subtitle}
               />
             ))}
+          </Command.Group>
+        )}
+
+        {offered && (
+          <Command.Group heading="Copilot" className={GROUP}>
+            <Item value="copilot ask ai assistant" keywords={['question', 'chat', 'why', 'summarize']} onSelect={() => run(() => useCopilotStore.getState().show())} icon={<Sparkles />} title="Ask the copilot" subtitle="Questions about your lab, in your own words" trailing={<span className="hidden gap-0.5 sm:flex"><Kbd>{MOD_KEY}</Kbd><Kbd>I</Kbd></span>} />
           </Command.Group>
         )}
 

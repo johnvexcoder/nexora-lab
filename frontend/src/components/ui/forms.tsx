@@ -59,7 +59,7 @@ export function Select({
   return (
     <select
       className={cn(
-        'w-full appearance-none rounded-xl border border-surface-border bg-surface-input px-3.5 py-2 text-sm text-text-primary input-focus transition-colors cursor-pointer',
+        'select-chevron w-full appearance-none rounded-xl border border-surface-border bg-surface-input py-2 pl-3.5 pr-9 text-sm text-text-primary input-focus transition-colors cursor-pointer',
         className,
       )}
       {...rest}
@@ -75,6 +75,7 @@ export function Toggle({
   disabled,
   label,
   description,
+  name,
   className,
 }: {
   checked: boolean;
@@ -82,6 +83,8 @@ export function Toggle({
   disabled?: boolean;
   label?: string;
   description?: string;
+  /** For screen readers, where the words stand beside the switch and not in it. */
+  name?: string;
   className?: string;
 }) {
   return (
@@ -89,6 +92,7 @@ export function Toggle({
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={name}
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cn(

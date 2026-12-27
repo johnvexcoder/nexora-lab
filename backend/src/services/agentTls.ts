@@ -17,7 +17,7 @@ export function createAgentTlsServer(): https.Server {
   const creds = getServerCredentials();
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '2mb', inflate: false }));
   app.use('/api/agent', createAgentIngestRouter());
   app.use((_req: Request, res: Response) => res.status(404).json({ error: 'not_found' }));
   app.use((err: Error & { status?: number }, _req: Request, res: Response, _next: NextFunction) => {

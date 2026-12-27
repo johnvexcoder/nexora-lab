@@ -42,14 +42,6 @@ export const notifyDispatcher = {
     announceSystem('Backup Failed', `Scheduled ${type} backup failed.\nError: ${error}\n${now()}`, 'critical');
   },
 
-  notifyUptimeKumaDown(monitorName: string, url: string): void {
-    announceSystem('Monitor Down', `Uptime Kuma monitor "${monitorName}" is DOWN.\nURL: ${url}\n${now()}`, 'critical');
-  },
-
-  notifyUptimeKumaUp(monitorName: string, url: string): void {
-    announceSystem('Monitor Up', `Uptime Kuma monitor "${monitorName}" is back UP.\nURL: ${url}\n${now()}`, 'success');
-  },
-
   /** A note from a person, also by email to the people it is for. */
   notifyCustomNoteOrIssue(title: string, message: string, severity: 'info' | 'warning' | 'critical' = 'info', emails: string[] = []): void {
     announceSystem(title, message, severity);

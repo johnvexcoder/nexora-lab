@@ -4,6 +4,8 @@ import { listRules, replaceRules } from '../alerts/store';
 import type { Rule } from '../alerts/model';
 import { replaceSharedBoards, sharedBoards, type StoredBoard } from '../boards/store';
 import { listBooks, replaceBooks, type Runbook } from '../operate/runbooks';
+import { keptOnRestore } from '../security/settingRules';
+import { secretsToReenter } from './integrations';
 import { getAllSettings, getFeaturesMap, setSetting, getBoolSetting, type SettingsMap } from '../security/settings';
 
 export interface SnapshotData {
@@ -111,11 +113,9 @@ export function restoreSnapshot(id: string, by: string | null): { restored: bool
   if (!snapshot) return { restored: false, integrationCount: 0 };
   const db = getDb();
   const tx = db.transaction(() => {
-    for (const [key, value] of Object.entries(snapshot.settings)) setSetting(key, value);
+    for (const [key, value] of Object.entries(snapshot.settings)) if (!keptOnRestore(key)) setSetting(key, value);
     for (const [featureId, enabled] of Object.entries(snapshot.features)) setSetting(`feature.${featureId}`, String(enabled));
 
-    const existing = db.prepare('SELECT id FROM integrations').all() as Array<{ id: string }>;
-    const existingIds = new Set(existing.map((e) => e.id));
     const upsert = db.prepare(
       `INSERT INTO integrations (id, name, kind, enabled, configured, config, secrets, status, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, NULL, 'disabled', ?)
@@ -124,6 +124,8 @@ export function restoreSnapshot(id: string, by: string | null): { restored: bool
          configured = excluded.configured, config = excluded.config, updated_at = excluded.updated_at`,
     );
     for (const integration of snapshot.integrations) {
+      // A stored key or password must not go to the address of back then
+      if (secretsToReenter(integration.id, { config: (integration.config ?? {}) as Record<string, unknown> }).length > 0) db.prepare('UPDATE integrations SET secrets = NULL WHERE id = ?').run(integration.id);
       upsert.run(
         integration.id,
         integration.name,
@@ -133,7 +135,6 @@ export function restoreSnapshot(id: string, by: string | null): { restored: bool
         integration.config ? JSON.stringify(integration.config) : null,
         Date.now(),
       );
-      void existingIds;
     }
 
     if (snapshot.alertRules) replaceRules(snapshot.alertRules);

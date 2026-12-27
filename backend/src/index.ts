@@ -1,3 +1,4 @@
+import { startWriting } from './ai/start';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { createApp } from './app';
@@ -19,6 +20,8 @@ import { purgeSimulatedMetrics } from './metrics/sqliteStore';
 import { startMetricsHistory } from './metrics/history';
 import { startLogStore } from './logs/service';
 import { purgeSimulatedLogs } from './logs/store';
+import { pruneEvents } from './routes/agent';
+import { purgeAudit } from './security/audit';
 import { bootstrapSecurity } from './security/boot';
 import { startBackupScheduler } from './services/backupScheduler';
 import { notifyDispatcher } from './services/notifyDispatch';
@@ -26,10 +29,10 @@ import { startAlerts } from './alerts/engine';
 import { onAlertsChanged } from './alerts/changes';
 import { prepareRules } from './alerts/store';
 import { seedDemoIncidents } from './services/demoAlerts';
+import { seedDemoSites } from './services/demoSites';
 import { seedDemoOperations } from './services/demoOperations';
 import { registerNotificationBus } from './services/notificationBus';
 import { startSslChecker } from './services/sslChecker';
-import { startUptimeKumaMonitor } from './services/uptimeKumaMonitor';
 import { startNetworkBandwidth } from './services/networkBandwidth';
 import { createAgentTlsServer } from './services/agentTls';
 import { pruneEnrollmentTokens } from './services/agentEnrollment';
@@ -41,6 +44,8 @@ import { startStatusPage } from './boards/status';
 import { prepareBoards } from './services/demoBoards';
 
 async function bootstrap(): Promise<void> {
+  // The database, its backups and keys are for this user only
+  process.umask(0o077);
   validateProductionConfig();
   getDb();
   bootstrapSecurity();
@@ -166,7 +171,7 @@ async function bootstrap(): Promise<void> {
   const app = createApp({ metrics, notifications });
   const server = http.createServer(app);
 
-  const { broadcastNotifications, broadcastAlertsChanged, broadcastOperateChanged, broadcastBoardsChanged } = attachWebSocket(server, broadcaster);
+  const { broadcastNotifications, broadcastAlertsChanged, broadcastOperateChanged, broadcastBoardsChanged } = attachWebSocket(server, broadcaster, metrics);
   wsBroadcastNotifications = broadcastNotifications;
 
   // Flush any Docker notifications that arrived before the WS handle was ready.
@@ -190,12 +195,15 @@ async function bootstrap(): Promise<void> {
   startLogStore();
   startAlerts(metrics);
   startOperate(metrics);
-  if (config.mockMode) seedDemoOperations(metrics);
+  if (config.mockMode) {
+    seedDemoOperations(metrics);
+    seedDemoSites();
+  }
+  startWriting(metrics);
   await prepareBoards(metrics);
   startStatusPage(metrics);
   startBackupScheduler();
   startSslChecker();
-  startUptimeKumaMonitor();
   startNetworkBandwidth();
 
   if (config.agentTls.enabled) {
@@ -211,6 +219,12 @@ async function bootstrap(): Promise<void> {
   }
   pruneEnrollmentTokens();
   setInterval(pruneEnrollmentTokens, 6 * 3_600_000).unref();
+  const tidy = () => {
+    purgeAudit();
+    pruneEvents();
+  };
+  tidy();
+  setInterval(tidy, 6 * 3_600_000).unref();
 
   server.listen(config.port, config.host, () => {
     console.log(`[nexora] backend listening on http://${config.host}:${config.port}`);

@@ -19,6 +19,7 @@ const HELLO = Buffer.from('nexora-operate-hello-v1\0');
 const REQUEST = 'nexora-operate-request-v1';
 const ANSWER_MS = 20_000;
 const MAX_FRAME = 1 << 20;
+const INPUT_CHUNK = 16 * 1024;
 
 const b64 = z.string().regex(/^[A-Za-z0-9+/]+={0,2}$/).max(512).transform((s) => Buffer.from(s, 'base64'));
 const helloSchema = z.object({ v: z.literal(1), epk: b64, id: b64, sig: b64 });
@@ -190,7 +191,10 @@ export function converse(agentId: string, request: OperatorRequest, events: Sess
     if (!over && keys) channel!.send(keys.out.seal(Buffer.concat([Buffer.from(kind), payload])));
   };
   return {
-    input: (data) => send('i', data),
+    input: (data) => {
+      // The host takes small frames only; a long paste goes in pieces
+      for (let at = 0; at < data.length; at += INPUT_CHUNK) send('i', data.subarray(at, at + INPUT_CHUNK));
+    },
     resize: (cols, rows) => send('w', Buffer.from(JSON.stringify({ cols, rows }))),
     grant: (bytes) => {
       const n = Buffer.alloc(4);

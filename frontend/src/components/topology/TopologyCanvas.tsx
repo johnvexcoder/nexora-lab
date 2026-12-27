@@ -34,6 +34,7 @@ import type { InfraMetrics } from '@/lib/infrastructure';
 import { useTopologyStore, selectSelectedNodeId, selectFocusedNodeId, selectNode, selectFocusNode } from '@/store/topology';
 import { useShallow } from 'zustand/react/shallow';
 import { useAlertsByNode } from '@/hooks/useAlertsByNode';
+import { ApiError } from '@/api/client';
 
 // ── Constants ──────────────────────────────────────────────────────
 
@@ -42,10 +43,10 @@ const ZOOM_CARD = { min: 0.3, max: 1.5 };
 const ZOOM_STEP = 1.2;
 
 const LINK_COLOR: Record<string, string> = {
-  healthy: '#10B981',
-  warning: '#F59E0B',
-  critical: '#EF4444',
-  unknown: '#6B7280',
+  healthy: 'rgb(var(--success))',
+  warning: 'rgb(var(--warn))',
+  critical: 'rgb(var(--crit))',
+  unknown: 'rgb(var(--text-muted))',
 };
 
 type LinkStatus = 'healthy' | 'warning' | 'critical' | 'unknown';
@@ -119,6 +120,8 @@ export function TopologyCanvas({
 }: TopologyCanvasProps) {
   const { ref: containerRef, size: containerSize } = useElementSize<HTMLDivElement>();
   const prefersReducedMotion = useReducedMotion();
+  // Hundreds of moving dots tell nothing, and take all the time there is
+  const calm = prefersReducedMotion || links.length > 60;
   const zoomLimits = variant === 'workspace' ? ZOOM_WORKSPACE : ZOOM_CARD;
 
   // ── Layout computation ────────────────────────────────────────
@@ -456,10 +459,13 @@ export function TopologyCanvas({
 
   // ── Render ────────────────────────────────────────────────────
 
+  const closed = error instanceof ApiError && error.status === 403;
+
   return (
+    <div className={cn('flex h-full w-full flex-col', className)}>
     <div
       ref={containerRef}
-      className={cn('relative h-full w-full overflow-hidden select-none', className)}
+      className="relative min-h-0 w-full flex-1 overflow-hidden select-none"
       onPointerDown={interactiveViewport ? handlePointerDown : undefined}
       onPointerMove={interactiveViewport ? handlePointerMove : undefined}
       onPointerUp={interactiveViewport ? () => { handlePointerUp(); resetPinch(); } : undefined}
@@ -520,6 +526,7 @@ export function TopologyCanvas({
                   cable={cab}
                   hovered={hoveredLink?.id === link.id}
                   selected={selectedLink?.id === link.id}
+                  still={calm}
                   onHover={() => setHoveredLink(link)}
                   onUnhover={() =>
                     setHoveredLink((h) => (h?.id === link.id ? null : h))
@@ -532,7 +539,7 @@ export function TopologyCanvas({
               );
             })}
 
-            {!prefersReducedMotion && <MovingLightPackets links={links} cables={cables} />}
+            {!calm && <MovingLightPackets links={links} cables={cables} />}
           </svg>
 
           {/* ── HTML Layer (Device Cards) ──────────────────── */}
@@ -644,7 +651,7 @@ export function TopologyCanvas({
             )}
             style={{ left: s.x, top: s.y }}
           >
-            <div className="w-56 rounded-xl border border-surface-border bg-black/90 p-3 shadow-2xl backdrop-blur-md">
+            <div className="w-56 rounded-xl border border-surface-border bg-surface-elevated p-3 shadow-2xl backdrop-blur-md">
               <NodeHoverTooltip node={hoveredNode} server={server} />
             </div>
           </div>
@@ -670,7 +677,7 @@ export function TopologyCanvas({
               )}
               style={{ left: s.x, top: s.y }}
             >
-              <div className="w-60 rounded-xl border border-surface-border bg-black/90 p-3 shadow-2xl backdrop-blur-md">
+              <div className="w-60 rounded-xl border border-surface-border bg-surface-elevated p-3 shadow-2xl backdrop-blur-md">
                 <CableHoverTooltip
                   link={hoveredLink}
                   srcNode={srcNode}
@@ -797,12 +804,12 @@ export function TopologyCanvas({
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center z-10">
           <WifiOff className="h-8 w-8 text-warn/60" />
           <div className="text-sm font-semibold text-text-secondary">
-            Unable to load topology
+            {closed ? 'The map is not open to you' : 'Unable to load topology'}
           </div>
           <p className="max-w-xs text-xs text-text-muted">
-            The backend service is unreachable. Check status and retry.
+            {closed ? 'It is switched off, or not part of what you may see here.' : 'The backend service is unreachable. Check status and retry.'}
           </p>
-          {onRefresh && (
+          {onRefresh && !closed && (
             <button
               type="button"
               onClick={onRefresh}
@@ -825,15 +832,19 @@ export function TopologyCanvas({
         </div>
       )}
 
-      {/* ═══════════════════════════════════════════════════════════
-          LEGEND (bottom-center)
-          ═══════════════════════════════════════════════════════════ */}
-
+      {/* Status badge when no legend but showStatusBar */}
+      {showStatusBar && nodes.length > 0 && !showLegend && (
+        <div className="absolute bottom-3 right-3 z-20">
+          <div className="rounded-lg border border-surface-border/60 bg-surface-elevated px-3 py-1.5 font-mono text-[11px] text-text-muted backdrop-blur-md">
+            {totalTx.toLocaleString(undefined, { maximumFractionDigits: 1 })} Mb/s
+          </div>
+        </div>
+      )}
+    </div>
       {showLegend && nodes.length > 0 && (
-        <div className="absolute bottom-0 left-1/2 z-20 -translate-x-1/2">
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-t-xl border border-b-0 border-surface-border bg-black/40 px-4 py-2.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-1.5 border-t border-surface-border bg-surface px-4 py-2.5">
             <span className="flex items-center gap-1.5 text-[11px] text-text-muted">
-              <span className="h-2 w-2 rounded-full bg-emerald-400" />
+              <span className="h-2 w-2 rounded-full bg-success" />
               Online
             </span>
             <span className="flex items-center gap-1.5 text-[11px] text-text-muted">
@@ -844,8 +855,8 @@ export function TopologyCanvas({
               <span className="h-2 w-2 rounded-full bg-crit" />
               Offline / Unreachable
             </span>
-            <span className="flex items-center gap-1.5 text-[11px] text-text-muted animate-pulse">
-              <span className="h-2 w-2 rounded-full border-2 border-dashed border-slate-500 bg-transparent" />
+            <span className="flex items-center gap-1.5 text-[11px] text-text-muted">
+              <span className="h-2 w-2 rounded-full border-2 border-dashed border-text-faint bg-transparent" />
               Stale / Awaiting data
             </span>
             {showStatusBar && (
@@ -856,16 +867,6 @@ export function TopologyCanvas({
                 Mb/s aggregate throughput
               </span>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* Status badge when no legend but showStatusBar */}
-      {showStatusBar && nodes.length > 0 && !showLegend && (
-        <div className="absolute bottom-3 right-3 z-20">
-          <div className="rounded-lg border border-surface-border/60 bg-black/40 px-3 py-1.5 font-mono text-[11px] text-text-muted backdrop-blur-md">
-            {totalTx.toLocaleString(undefined, { maximumFractionDigits: 1 })} Mb/s
-          </div>
         </div>
       )}
     </div>
@@ -894,13 +895,13 @@ function MovingLightPackets({
         if (st === 'critical') return null;
 
         const isWarning = st === 'warning';
-        const colorIn = isWarning ? '#F59E0B' : '#00F0FF';
-        const colorOut = isWarning ? '#F59E0B' : '#3B82F6';
+        const colorIn = isWarning ? 'rgb(var(--warn))' : 'rgb(var(--accent))';
+        const colorOut = isWarning ? 'rgb(var(--warn))' : 'rgb(var(--info))';
 
         const dur1 = `${(0.45 + ((idx * 0.11) % 0.35)).toFixed(2)}s`;
         const dur2 = `${(0.55 + ((idx * 0.13) % 0.35)).toFixed(2)}s`;
-        const begin1 = `${((idx * 0.17) % 0.6).toFixed(2)}s`;
-        const begin2 = `${(((idx * 0.23) + 0.3) % 0.7).toFixed(2)}s`;
+        const begin1 = `-${((idx * 0.17) % 0.6).toFixed(2)}s`;
+        const begin2 = `-${(((idx * 0.23) + 0.3) % 0.7).toFixed(2)}s`;
 
         return (
           <g key={`flow-${link.id}`}>
@@ -963,6 +964,7 @@ function CableLayer({
   cable,
   hovered,
   selected,
+  still,
   onHover,
   onUnhover,
   onClick,
@@ -971,6 +973,7 @@ function CableLayer({
   cable: CableLayout;
   hovered?: boolean;
   selected?: boolean;
+  still?: boolean;
   onHover?: () => void;
   onUnhover?: () => void;
   onClick?: () => void;
@@ -1003,7 +1006,7 @@ function CableLayer({
         strokeOpacity={baseOpacity}
         strokeWidth={baseWidth}
         strokeLinecap="round"
-        className={cn('net-base', st === 'healthy' && 'net-cable-pulse')}
+        className={cn('net-base', !still && st === 'healthy' && 'net-cable-pulse')}
       />
 
       <path
@@ -1083,7 +1086,7 @@ function NodeHoverTooltip({
             stale && 'animate-pulse',
           )}
           style={{
-            backgroundColor: `${statusColor}22`,
+            backgroundColor: `color-mix(in srgb, ${statusColor} 13%, transparent)`,
             color: statusColor,
           }}
         >
@@ -1154,7 +1157,7 @@ function CableHoverTooltip({
         </span>
         <span
           className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider"
-          style={{ backgroundColor: `${color}22`, color }}
+          style={{ backgroundColor: `color-mix(in srgb, ${color} 13%, transparent)`, color }}
         >
           {st}
         </span>

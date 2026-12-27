@@ -80,10 +80,10 @@ export function sensorTone(reading: SensorReading): Tone {
 
 /** Stable color per tone for hardware tiles. */
 export const SENSOR_TONE_COLOR: Record<Tone, string> = {
-  good: '#34D399',
-  warn: '#F59E0B',
-  crit: '#EF4444',
-  neutral: '#6B6B6B',
+  good: 'rgb(var(--success))',
+  warn: 'rgb(var(--warn))',
+  crit: 'rgb(var(--crit))',
+  neutral: 'rgb(var(--text-muted))',
 };
 
 export function formatSensorValue(reading: SensorReading, def: SensorDef): string {

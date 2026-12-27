@@ -35,7 +35,7 @@ export function AttentionPanel({ items, className }: { items: AttentionItem[]; c
                 to={`/servers/${encodeURIComponent(row.id)}`}
                 className="flex items-start gap-2.5 px-4 py-2.5 transition-colors hover:bg-surface-hover/60 focus-visible:bg-surface-hover focus-visible:outline-hidden"
               >
-                <span className={cn('mt-1.5 size-1.5 shrink-0 rounded-full', severity === 'crit' ? 'bg-crit' : 'bg-warn')} aria-label={severity === 'crit' ? 'Critical' : 'Warning'} />
+                <span className={cn('mt-1.5 size-1.5 shrink-0 rounded-full', severity === 'crit' ? 'bg-crit' : 'bg-warn')} role="img" aria-label={severity === 'crit' ? 'Critical' : 'Warning'} />
                 <DistroIcon distro={row.distro} size="xs" className="mt-0.5" />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[13px] font-medium text-text-primary">{row.name}</div>

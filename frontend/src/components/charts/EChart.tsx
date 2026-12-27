@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
-import * as echarts from 'echarts';
-import type { EChartsOption } from 'echarts';
+import type { ECharts, EChartsOption } from 'echarts';
+import { init } from './echarts';
 
 const FONT_FAMILY = "'Inter Variable', ui-sans-serif, system-ui, sans-serif";
 
@@ -33,7 +33,7 @@ interface EChartProps {
 
 export function EChart({ option, className, height = 260, notMerge = true, label, onSelectRange, highlight }: EChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const chartRef = useRef<echarts.ECharts | null>(null);
+  const chartRef = useRef<ECharts | null>(null);
   const selectRef = useRef(onSelectRange);
   const selectable = Boolean(onSelectRange);
 
@@ -45,7 +45,7 @@ export function EChart({ option, className, height = 260, notMerge = true, label
     if (!containerRef.current) return;
     // On a wallboard the whole page is enlarged; lines have to stay sharp
     const zoom = (containerRef.current as { currentCSSZoom?: number }).currentCSSZoom ?? 1;
-    const chart = echarts.init(containerRef.current, undefined, { renderer: 'canvas', devicePixelRatio: window.devicePixelRatio * zoom });
+    const chart = init(containerRef.current, undefined, { renderer: 'canvas', devicePixelRatio: window.devicePixelRatio * zoom });
     chartRef.current = chart;
 
     chart.on('brushEnd', (event) => {

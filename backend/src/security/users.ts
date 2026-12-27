@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { getDb } from '../db/database';
 import type { Role } from './permissions';
-import { createPasswordHash, generateRecoveryCodes, generateTotpSecret, hashRecoveryCode, hashPassword, verifyPassword, hashAnswer } from './crypto';
+import { createPasswordHash, decryptSecret, encryptSecret, generateRecoveryCodes, generateTotpSecret, hashAnswer, hashRecoveryCode, hashPassword, checkAnswer, verifyPassword, verifyTotp } from './crypto';
+import { hit } from './rateLimit';
+import { getEncryptionKey } from './secrets';
 import { releaseBoards } from '../boards/store';
 import { audit } from './audit';
 
@@ -19,6 +21,8 @@ export interface UserRow {
   email: string | null;
   security_questions: string | null;
   email_otp_enabled: number;
+  /** 1: signs in through a provider only. */
+  no_password: number;
   disabled: number;
   must_change_password: number;
   created_at: number;
@@ -36,6 +40,7 @@ export interface PublicUser {
   emailOtpEnabled: boolean;
   disabled: boolean;
   mustChangePassword: boolean;
+  hasPassword: boolean;
   createdAt: number;
   updatedAt: number;
   lastLoginAt: number | null;
@@ -52,6 +57,7 @@ export function toPublicUser(row: UserRow): PublicUser {
     emailOtpEnabled: row.email_otp_enabled === 1,
     disabled: row.disabled === 1,
     mustChangePassword: row.must_change_password === 1,
+    hasPassword: row.no_password !== 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     lastLoginAt: row.last_login_at,
@@ -77,21 +83,27 @@ export function countUsers(): number {
   return (getDb().prepare('SELECT COUNT(*) AS c FROM users').get() as { c: number }).c;
 }
 
+/** How many could repair everything. Somebody who is locked out does not count. */
+export function activeSuperAdmins(): number {
+  return (getDb().prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'SUPER_ADMIN' AND disabled = 0").get() as { c: number }).c;
+}
+
 export function createUser(input: {
   username: string;
   name?: string;
   role: Role;
-  password: string;
+  /** Null: none, and nobody can guess one. */
+  password: string | null;
   mustChangePassword?: boolean;
   email?: string;
 }): PublicUser {
   const id = randomBytes(16).toString('hex');
-  const { hash, salt } = createPasswordHash(input.password);
+  const { hash, salt } = createPasswordHash(input.password ?? randomBytes(32).toString('hex'));
   const now = Date.now();
   getDb()
     .prepare(
-      `INSERT INTO users (id, username, name, role, password_hash, password_salt, password_updated_at, two_factor_enabled, totp_secret, recovery_codes, email, email_otp_enabled, disabled, must_change_password, created_at, updated_at, last_login_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?, 0, ?, ?, ?, NULL)`,
+      `INSERT INTO users (id, username, name, role, password_hash, password_salt, password_updated_at, two_factor_enabled, totp_secret, recovery_codes, email, email_otp_enabled, disabled, must_change_password, no_password, created_at, updated_at, last_login_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?, 0, ?, ?, ?, ?, NULL)`,
     )
     .run(
       id,
@@ -104,6 +116,7 @@ export function createUser(input: {
       input.email?.trim().toLowerCase() ?? null,
       input.email ? 1 : 0,
       input.mustChangePassword ? 1 : 0,
+      input.password === null ? 1 : 0,
       now,
       now,
     );
@@ -120,6 +133,8 @@ export function updateUser(
     password?: string;
     mustChangePassword?: boolean;
     email?: string | null;
+    /** For somebody whose authenticator app is gone. */
+    withoutTwoFactor?: boolean;
   },
 ): PublicUser | null {
   const user = getUserById(id);
@@ -139,10 +154,6 @@ export function updateUser(
     sets.push('disabled = ?');
     params.push(patch.disabled ? 1 : 0);
   }
-  if (patch.mustChangePassword !== undefined) {
-    sets.push('must_change_password = ?');
-    params.push(patch.mustChangePassword ? 1 : 0);
-  }
   if (patch.email !== undefined) {
     const email = patch.email?.trim().toLowerCase() ?? '';
     if (email) {
@@ -154,12 +165,16 @@ export function updateUser(
   }
   if (patch.password !== undefined) {
     const { hash, salt } = createPasswordHash(patch.password);
-    sets.push('password_hash = ?, password_salt = ?, password_updated_at = ?');
+    sets.push('password_hash = ?, password_salt = ?, password_updated_at = ?, no_password = 0');
     params.push(hash, salt, Date.now());
-    sets.push('must_change_password = ?');
-    params.push(0);
-    sets.push('recovery_codes = NULL, totp_secret = NULL, two_factor_enabled = 0');
   }
+  // A password somebody else has chosen can be a temporary one
+  const mustChange = patch.mustChangePassword ?? (patch.password !== undefined ? false : undefined);
+  if (mustChange !== undefined) {
+    sets.push('must_change_password = ?');
+    params.push(mustChange ? 1 : 0);
+  }
+  if (patch.withoutTwoFactor) sets.push('recovery_codes = NULL, totp_secret = NULL, two_factor_enabled = 0');
   if (sets.length === 0) return toPublicUser(user);
   sets.push('updated_at = ?');
   params.push(Date.now());
@@ -172,6 +187,7 @@ export function deleteUser(id: string): boolean {
   const res = getDb().prepare('DELETE FROM users WHERE id = ?').run(id);
   if (res.changes === 0) return false;
   getDb().prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+  getDb().prepare('DELETE FROM sso_identities WHERE user_id = ?').run(id);
   releaseBoards(id);
   return true;
 }
@@ -180,8 +196,10 @@ export function recordLogin(userId: string): void {
   getDb().prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(Date.now(), userId);
 }
 
-export function touchPassword(userId: string): void {
-  getDb().prepare('UPDATE users SET password_updated_at = ?, updated_at = ? WHERE id = ?').run(Date.now(), Date.now(), userId);
+/** The same password, hashed the way it is done now, unless it was changed in the meantime. */
+export function strengthenHash(userId: string, password: string, from: string): void {
+  const { hash, salt } = createPasswordHash(password);
+  getDb().prepare('UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ? AND password_hash = ?').run(hash, salt, userId, from);
 }
 
 export function isPasswordReuse(userId: string, candidate: string, maxHistory = 1): boolean {
@@ -193,42 +211,70 @@ export function isPasswordReuse(userId: string, candidate: string, maxHistory = 
 
 // ---- 2FA ----
 
+/** Stored encrypted: with it, anybody can make the codes. */
+const SEAL = 'sealed:';
+const sealTotp = (secret: string, key = getEncryptionKey()) => SEAL + encryptSecret(secret, key);
+const openTotp = (stored: string, key = getEncryptionKey()) => (stored.startsWith(SEAL) ? decryptSecret(stored.slice(SEAL.length), key) : stored);
+
+/** The first half: it counts only after a code from the app has shown that it works. */
 export function setupTwoFactor(userId: string): { secret: string; recoveryCodes: string[] } {
   const secret = generateTotpSecret();
   const recoveryCodes = generateRecoveryCodes();
-  const hashed = recoveryCodes.map(hashRecoveryCode);
   getDb()
-    .prepare('UPDATE users SET totp_secret = ?, recovery_codes = ?, two_factor_enabled = 1, updated_at = ? WHERE id = ?')
-    .run(secret, JSON.stringify(hashed), Date.now(), userId);
+    .prepare('UPDATE users SET totp_secret = ?, recovery_codes = ?, two_factor_enabled = 0, updated_at = ? WHERE id = ?')
+    .run(sealTotp(secret), JSON.stringify(recoveryCodes.map(hashRecoveryCode)), Date.now(), userId);
   return { secret, recoveryCodes };
 }
 
+export function enableTwoFactor(userId: string, code: string): boolean {
+  const user = getUserById(userId);
+  const secret = user?.totp_secret ? openTotp(user.totp_secret) : null;
+  if (!secret || !verifyTotp(secret, code)) return false;
+  getDb().prepare('UPDATE users SET two_factor_enabled = 1, updated_at = ? WHERE id = ?').run(Date.now(), userId);
+  return true;
+}
+
+export function renewRecoveryCodes(userId: string): string[] {
+  const codes = generateRecoveryCodes();
+  getDb().prepare('UPDATE users SET recovery_codes = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(codes.map(hashRecoveryCode)), Date.now(), userId);
+  return codes;
+}
+
 export function disableTwoFactor(userId: string): void {
-  getDb()
-    .prepare('UPDATE users SET totp_secret = NULL, recovery_codes = NULL, two_factor_enabled = 0, updated_at = ? WHERE id = ?')
-    .run(Date.now(), userId);
+  updateUser(userId, { withoutTwoFactor: true });
 }
 
-export function getTotpSecret(userId: string): string | null {
-  const row = getDb().prepare('SELECT totp_secret FROM users WHERE id = ?').get(userId) as { totp_secret: string | null } | undefined;
-  return row?.totp_secret ?? null;
+export const hasTotp = (user: UserRow): boolean => user.two_factor_enabled === 1 && user.totp_secret !== null;
+
+/** Whether a code from the app is right. Each one works once: somebody may have read it over a shoulder. */
+export function acceptTotp(userId: string, code: string): boolean {
+  const user = getUserById(userId);
+  const secret = user && hasTotp(user) ? openTotp(user.totp_secret!) : null;
+  return secret !== null && verifyTotp(secret, code) && hit(`totp:${userId}:${code}`, 1, 3 * 60_000).allowed;
 }
 
+/** Secrets an earlier version stored as they were; with keys, all of them under the new one. */
+export function sealTotpSecrets(rotate?: { from: Buffer; to: Buffer }): number {
+  const db = getDb();
+  const rows = db.prepare('SELECT id, totp_secret FROM users WHERE totp_secret IS NOT NULL').all() as Array<{ id: string; totp_secret: string }>;
+  const todo = rows.filter((r) => rotate || !r.totp_secret.startsWith(SEAL));
+  for (const { id, totp_secret } of todo) {
+    const secret = openTotp(totp_secret, rotate?.from);
+    if (secret === null) throw new Error(`Cannot decrypt the authenticator secret of user ${id}; rotation aborted`);
+    db.prepare('UPDATE users SET totp_secret = ? WHERE id = ?').run(sealTotp(secret, rotate?.to), id);
+  }
+  return todo.length;
+}
+
+/** True when the code was right. It is gone afterwards. */
 export function consumeRecoveryCode(userId: string, code: string): boolean {
   const user = getUserById(userId);
-  if (!user?.recovery_codes) return false;
-  const hashes: string[] = JSON.parse(user.recovery_codes);
-  const idx = hashes.findIndex((h) => h === hashRecoveryCode(code.toUpperCase()));
-  if (idx === -1) return false;
-  hashes.splice(idx, 1);
-  if (hashes.length === 0) {
-    getDb()
-      .prepare('UPDATE users SET recovery_codes = NULL, totp_secret = NULL, two_factor_enabled = 0 WHERE id = ?')
-      .run(userId);
-  } else {
-    getDb().prepare('UPDATE users SET recovery_codes = ? WHERE id = ?').run(JSON.stringify(hashes), userId);
-  }
-  audit({ ts: Date.now(), userId, action: 'twofa.recovery_code_used', result: 'success' });
+  if (!user || !hasTotp(user)) return false;
+  const hashes = JSON.parse(user.recovery_codes ?? '[]') as string[];
+  const hash = hashRecoveryCode(code.trim().toUpperCase());
+  if (!hashes.includes(hash)) return false;
+  getDb().prepare('UPDATE users SET recovery_codes = ? WHERE id = ?').run(JSON.stringify(hashes.filter((h) => h !== hash)), userId);
+  audit({ ts: Date.now(), userId, username: user.username, action: 'twofa.recovery_code_used', result: 'success', details: `${hashes.length - 1} left` });
   return true;
 }
 
@@ -291,22 +337,8 @@ export function getSecurityQuestionPrompts(userId: string): string[] {
   }
 }
 
-/** Random challenge for the 2FA "answer a question" flow. */
-export function pickSecurityQuestion(userId: string): { q: string; hash: string } | null {
-  const user = getUserById(userId);
-  if (!user?.security_questions) return null;
-  try {
-    const parsed = JSON.parse(user.security_questions) as StoredSecurityQuestion[];
-    if (parsed.length === 0) return null;
-    const idx = randomBytes(1)[0] % parsed.length;
-    return { q: parsed[idx].q, hash: parsed[idx].a };
-  } catch {
-    return null;
-  }
-}
-
 /** Verify the 3 supplied answers against the stored hashes. */
-export function verifySecurityQuestions(userId: string, answers: string[]): boolean {
+export async function verifySecurityQuestions(userId: string, answers: string[]): Promise<boolean> {
   const user = getUserById(userId);
   if (!user?.security_questions) return false;
   let parsed: StoredSecurityQuestion[];
@@ -316,11 +348,10 @@ export function verifySecurityQuestions(userId: string, answers: string[]): bool
     return false;
   }
   if (parsed.length !== 3 || answers.length !== 3) return false;
-  return parsed.every((q, i) => {
-    const candidate = hashAnswer(answers[i] ?? '');
-    const a = q.a;
-    return a.length === candidate.length && a === candidate;
-  });
+  // All three, so that the time doesn't tell which one is wrong
+  const right: boolean[] = [];
+  for (const [i, q] of parsed.entries()) right.push(await checkAnswer(answers[i], q.a));
+  return right.every(Boolean);
 }
 
 /** Rehash check helper for the CLI/password-rotation path. */

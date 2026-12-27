@@ -4,6 +4,7 @@ import { AlertTriangle, RefreshCw, WifiOff, X } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { endpoints } from '@/api/endpoints';
+import { useAuthStore } from '@/store/auth';
 import { useTelemetryStore, realtimeStatus } from '@/store/telemetry';
 import { useShallow } from 'zustand/react/shallow';
 import { getWsState, retryWsNow } from '@/api/ws';
@@ -47,9 +48,12 @@ export function RecoveryBanner() {
   // Re-renders once a second while mounted so the stale-age copy and the
   // reconnect countdown stay live (the store cannot notify on wall-clock time).
   const realtime = useTelemetryStore(useShallow((s) => realtimeStatus(s)));
+  // Only for administrators; others would be refused every 30 seconds
+  const mayAsk = useAuthStore((s) => s.has('settings.view'));
   const { data: diagnostics } = useQuery({
     queryKey: ['diagnostics'],
     queryFn: endpoints.diagnostics,
+    enabled: mayAsk,
     refetchInterval: 30_000,
     staleTime: 15_000,
   });

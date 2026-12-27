@@ -11,15 +11,14 @@ import { getOperation, halted, listOperations, outputOf, Refused, runningOperati
 import { look } from '../operate/operators';
 import { cannotEnable, createBook, deleteBook, getBook, listBooks, setEnabled, updateBook, type Runbook } from '../operate/runbooks';
 import {
-  approveRun, cancelRun, getRun, listRuns, missingInput, nextRun, planRun, stagesOf, startRun, stepLabel, withDefaults, type Run,
+  approveRun, cancelRun, getRun, listRuns, nextRun, planRun, prepareRun, startRun, stepLabel, type Run,
 } from '../operate/runs';
 import { getTerminal, issueTicket, listTerminals, recordingFile, sizeSchema, terminalObstacle } from '../operate/terminal';
 import { SEVERITIES, updatesOf } from '../operate/updates';
 import type { MetricsProvider } from '../providers/types';
 import { audit } from '../security/audit';
 import { requireAuth, requirePermission } from '../security/middleware';
-import { roleHasPermission } from '../security/permissions';
-import { stepUpUntil } from '../security/session';
+import { can, stepUpUntil } from '../security/session';
 
 const hostKey = z.string().min(1).max(256);
 const actionSchema = z
@@ -63,7 +62,7 @@ function record(req: Request, action: string, target: string, details?: string):
   audit({ ts: Date.now(), userId: user.id, username: user.username, role: user.role, ip: req.ip, userAgent: req.headers['user-agent'], action, target, result: 'success', details });
 }
 
-const mayDo = (req: Request, actions: ActionId[]) => actions.every((a) => roleHasPermission(req.auth!.user.role, actionOf(a).permission));
+const mayDo = (req: Request, actions: ActionId[]) => actions.every((a) => can(req.auth, actionOf(a).permission));
 
 /** `/api/operate/*`: actions on hosts, updates, runbooks and terminals. */
 export function createOperateRouter(provider: MetricsProvider): Router {
@@ -330,14 +329,8 @@ export function createOperateRouter(provider: MetricsProvider): Router {
   /** Where and with what a runbook would run, or null after answering why it can't. */
   const ready = (book: Book, given: z.output<typeof startSchema>, res: Response) => {
     const all = hosts();
-    const wanted = given.hosts.length > 0 ? given.hosts : book.hosts;
-    if (wanted.length === 0) return void invalid(res, 'Pick the hosts it should run on.');
-    const unknown = wanted.filter((k) => !all.get(k));
-    if (unknown.length > 0) return void invalid(res, `Not there any more: ${unknown.join(', ')}`);
-    const inputs = withDefaults(book, given.inputs);
-    const missing = missingInput(book, inputs);
-    if (missing) return void invalid(res, missing);
-    return { all, inputs, stages: stagesOf(book.order, [...new Set(wanted.map((k) => all.get(k)!.key))]) };
+    const r = prepareRun(all, book, given);
+    return typeof r === 'string' ? void invalid(res, r) : { all, ...r };
   };
 
   /** A dry run, also of one that isn't saved yet. */
@@ -355,7 +348,7 @@ export function createOperateRouter(provider: MetricsProvider): Router {
     if (!mayDo(req, actionsIn(book.steps))) return void res.status(403).json({ error: 'forbidden' });
     const why = halted();
     if (why) return refused(res, why);
-    const approval = book.approval === 'required' && !roleHasPermission(req.auth!.user.role, 'runbooks.manage');
+    const approval = book.approval === 'required' && !can(req.auth, 'runbooks.manage');
     const started = startRun(r.all, { name: book.name, steps: book.steps, stages: r.stages, inputs: r.inputs, cause: 'manual', runbookId: book.id, approval }, actorOf(req));
     record(req, 'runbook.started', book.name, JSON.stringify({ run: started.id, hosts: r.stages.flat(), inputs: r.inputs }));
     res.status(201).json({ id: started.id });

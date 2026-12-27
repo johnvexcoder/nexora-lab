@@ -6,6 +6,7 @@ import { X, Send, StickyNote, AlertTriangle, User, Users, Check } from 'lucide-r
 import { cn } from '@/lib/utils';
 import { endpoints } from '@/api/endpoints';
 import { useAuthStore } from '@/store/auth';
+import { ApiError } from '@/api/client';
 
 interface DispatchModalProps {
   open: boolean;
@@ -16,11 +17,13 @@ export function DispatchModal({ open, onOpenChange }: DispatchModalProps) {
   const [tab, setTab] = useState<'note' | 'issue'>('note');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
-  const [selectedUser, setSelectedUser] = useState<string>('All');
+  const [selectedUser, setSelectedUser] = useState<string>('');
   const [severity, setSeverity] = useState<'critical' | 'warning' | 'info'>('warning');
   const [statusMessage, setStatusMessage] = useState<{ text: string; error?: boolean } | null>(null);
 
   const authUser = useAuthStore((s) => s.user);
+  // Writing to everybody, or as critical, is for people who respond to alerts
+  const mayAlarm = useAuthStore((s) => s.has('alerts.respond'));
   const queryClient = useQueryClient();
 
   // Close modal when Escape key is pressed
@@ -51,44 +54,35 @@ export function DispatchModal({ open, onOpenChange }: DispatchModalProps) {
     return raw.filter((u) => u.username !== authUser.username && u.id !== authUser.id);
   }, [recipientData, authUser]);
 
+  const recipient = selectedUser || (mayAlarm ? 'All' : availableUsers[0]?.username ?? '');
   const authorName = authUser ? (authUser.name || authUser.username) : 'Guest';
 
   const mutation = useMutation({
     mutationFn: async () => {
       const isIssue = tab === 'issue';
-      const actionLabel = isIssue
-        ? severity === 'critical'
-          ? 'Critical'
-          : severity === 'warning'
-          ? 'Major'
-          : 'Minor'
-        : 'None';
-
       return endpoints.notifications.dispatchNote({
         type: tab,
         title: isIssue ? title.trim() : undefined,
         content: content.trim(),
-        to: selectedUser === 'All' ? ['All'] : [selectedUser],
+        to: recipient ? [recipient] : [],
         severity,
-        priority: actionLabel,
-        fromName: authorName,
       });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
       queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
-      setStatusMessage({ text: `${tab === 'note' ? 'Note' : 'Issue'} dispatched successfully!` });
+      setStatusMessage({ text: `${tab === 'note' ? 'Note' : 'Issue'} sent.` });
       setTimeout(() => {
         onOpenChange(false);
         setTitle('');
         setContent('');
-        setSelectedUser('All');
+        setSelectedUser('');
         setTab('note');
         setStatusMessage(null);
       }, 900);
     },
     onError: (err: Error) => {
-      setStatusMessage({ text: err.message || 'Failed to send note/issue', error: true });
+      setStatusMessage({ text: (err instanceof ApiError && err.detail) || 'That was not sent. Try again.', error: true });
     },
   });
 
@@ -165,7 +159,7 @@ export function DispatchModal({ open, onOpenChange }: DispatchModalProps) {
                       'rounded-xl border px-3.5 py-2 text-xs font-semibold',
                       statusMessage.error
                         ? 'border-crit/40 bg-crit/15 text-crit'
-                        : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400',
+                        : 'border-success/40 bg-success/15 text-success',
                     )}
                   >
                     {statusMessage.text}
@@ -180,11 +174,12 @@ export function DispatchModal({ open, onOpenChange }: DispatchModalProps) {
                       <Users className="h-3.5 w-3.5 text-accent" /> TO:
                     </label>
                     <select
-                      value={selectedUser}
+                      value={recipient}
                       onChange={(e) => setSelectedUser(e.target.value)}
                       className="w-full rounded-xl border border-surface-border bg-surface-input px-3 py-2 text-xs font-semibold text-text-primary outline-hidden focus:border-accent focus:ring-1 focus:ring-accent/40 cursor-pointer"
                     >
-                      <option value="All" className="bg-surface-elevated text-text-primary">All Users</option>
+                      {mayAlarm && <option value="All" className="bg-surface-elevated text-text-primary">All Users</option>}
+                      {!mayAlarm && availableUsers.length === 0 && <option value="">Nobody else here</option>}
                       {availableUsers.map((u) => (
                         <option key={u.id} value={u.username} className="bg-surface-elevated text-text-primary">
                           {u.name || u.username} ({u.username})
@@ -215,9 +210,10 @@ export function DispatchModal({ open, onOpenChange }: DispatchModalProps) {
                       <input
                         type="text"
                         placeholder="Brief title of the issue..."
+                        maxLength={120}
                         value={title}
                         onChange={(e) => setTitle(e.target.value)}
-                        className="w-full rounded-xl border border-surface-border bg-surface-input px-3 py-2 text-xs text-text-primary placeholder:text-text-muted/40 outline-hidden focus:border-warn focus:ring-1 focus:ring-warn/40"
+                        className="w-full rounded-xl border border-surface-border bg-surface-input px-3 py-2 text-xs text-text-primary placeholder:text-text-muted outline-hidden focus:border-warn focus:ring-1 focus:ring-warn/40"
                       />
                     </div>
 
@@ -238,7 +234,7 @@ export function DispatchModal({ open, onOpenChange }: DispatchModalProps) {
                             : 'border-info/50 bg-info/15 text-info focus:border-info',
                         )}
                       >
-                        <option value="critical" className="bg-surface-elevated text-crit">Critical / Urgent</option>
+                        {mayAlarm && <option value="critical" className="bg-surface-elevated text-crit">Critical / Urgent</option>}
                         <option value="warning" className="bg-surface-elevated text-warn">Major / High</option>
                         <option value="info" className="bg-surface-elevated text-info">Minor / Low</option>
                       </select>
@@ -253,6 +249,7 @@ export function DispatchModal({ open, onOpenChange }: DispatchModalProps) {
                   </label>
                   <textarea
                     rows={6}
+                    maxLength={4000}
                     placeholder={
                       tab === 'note'
                         ? 'Write task or note description here...'
@@ -260,7 +257,7 @@ export function DispatchModal({ open, onOpenChange }: DispatchModalProps) {
                     }
                     value={content}
                     onChange={(e) => setContent(e.target.value)}
-                    className="w-full resize-none rounded-xl border border-surface-border bg-surface-input p-3.5 text-xs sm:text-sm text-text-primary placeholder:text-text-muted/40 outline-hidden focus:border-accent focus:ring-1 focus:ring-accent/40"
+                    className="w-full resize-none rounded-xl border border-surface-border bg-surface-input p-3.5 text-xs sm:text-sm text-text-primary placeholder:text-text-muted outline-hidden focus:border-accent focus:ring-1 focus:ring-accent/40"
                   />
                 </div>
               </div>
@@ -268,7 +265,7 @@ export function DispatchModal({ open, onOpenChange }: DispatchModalProps) {
               {/* Footer */}
               <div className="flex items-center justify-between border-t border-surface-border bg-surface px-4 py-3 sm:px-5 shrink-0">
                 <span className="text-[11px] text-text-muted">
-                  Dispatches to Dashboard, Email & Telegram
+                  Shows on the dashboard, and by email where that is set up
                 </span>
 
                 <div className="flex items-center gap-2.5">

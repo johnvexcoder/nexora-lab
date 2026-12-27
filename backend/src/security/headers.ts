@@ -23,11 +23,12 @@ const CSP_HEADERS: Record<string, string> = {
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), usb=(), magnetometer=(), gyroscope=()',
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Cross-Origin-Resource-Policy': 'same-origin',
-  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
 };
 
-export function securityHeaders(_req: Request, res: Response, next: NextFunction): void {
+export function securityHeaders(req: Request, res: Response, next: NextFunction): void {
   for (const [name, value] of Object.entries(CSP_HEADERS)) res.setHeader(name, value);
+  // Not for the other names below the same domain: those are not Nexora's
+  if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   next();
 }
 

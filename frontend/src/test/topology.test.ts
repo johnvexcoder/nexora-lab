@@ -67,8 +67,8 @@ describe('topology node status', () => {
 
     it('each meta has color, bgColor and label', () => {
       for (const [status, meta] of Object.entries(STATUS_META)) {
-        assert.ok(meta.color.startsWith('#'), `${status} color should be hex`);
-        assert.ok(meta.bgColor.startsWith('rgba'), `${status} bgColor should be rgba`);
+        assert.match(meta.color, /^rgb\(var\(--/, `${status} color should follow the theme`);
+        assert.match(meta.bgColor, /^rgb\(var\(--/, `${status} bgColor should follow the theme`);
         assert.ok(meta.label.length > 0, `${status} label should be non-empty`);
       }
     });

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
 
@@ -23,14 +24,20 @@ if (!['development', 'lan', 'hardened'].includes(deploymentProfile)) {
 }
 
 export const config = {
+  version: (JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8')) as { version: string }).version,
   deploymentProfile: deploymentProfile as 'development' | 'lan' | 'hardened',
   port: int(process.env.PORT, 4000),
   host: process.env.HOST ?? '0.0.0.0',
-  corsOrigin: process.env.CORS_ORIGIN ?? 'http://localhost:5173',
+  /** The addresses people open Nexora at. The first one is used in links. */
+  origins: (process.env.CORS_ORIGIN ?? 'http://localhost:5173').split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean),
   dataDir: process.env.DATA_DIR ?? path.resolve(__dirname, '../data'),
   mockMode: bool(process.env.MOCK_MODE, true),
+  /** Fills the demo up to this many hosts, to see how Nexora does with a large fleet. */
+  demoHosts: int(process.env.DEMO_HOSTS, 1),
   demoResetAdmin: bool(process.env.DEMO_RESET_ADMIN, false),
   cookieSecure: bool(process.env.COOKIE_SECURE, false),
+  /** How many proxies stand in front, each adding the address it was called from. The bundled web server is one. */
+  trustProxy: int(process.env.TRUST_PROXY, 1),
   telemetryIntervalMs: int(process.env.TELEMETRY_INTERVAL_MS, 2000),
   historyRetentionHours: int(process.env.HISTORY_RETENTION_HOURS, 24),
   /** How long the 5-minute rollups stay in SQLite. */
@@ -93,7 +100,7 @@ export function validateProductionConfig(): void {
 
   if (config.port > 65535) errors.push('PORT must be between 1 and 65535');
   if (initialPassword && initialPassword.length < 10) errors.push('ADMIN_INITIAL_PASSWORD must contain at least 10 characters');
-  if (encryptionKey && encryptionKey.length < 32) errors.push('SECRET_ENCRYPTION_KEY must contain at least 32 characters; retain the old key and use the migration guide for existing data');
+  if (encryptionKey && encryptionKey.length < 32) errors.push('SECRET_ENCRYPTION_KEY must contain at least 32 characters; for an installation that has data, see "The encryption key" in PRODUCTION.md first');
   const proxmoxFields = [config.proxmox.host, config.proxmox.tokenId, config.proxmox.tokenSecret];
   if (proxmoxFields.some(Boolean) && !proxmoxFields.every(Boolean)) errors.push('Set all three PROXMOX_HOST, PROXMOX_TOKEN_ID and PROXMOX_TOKEN_SECRET values');
 
@@ -126,7 +133,8 @@ export function validateProductionConfig(): void {
   if (config.deploymentProfile === 'hardened') {
     if (config.mockMode) errors.push('MOCK_MODE must be false in the hardened profile');
     if (!config.cookieSecure) errors.push('COOKIE_SECURE must be true in the hardened profile');
-    if (encryptionKey.length < 32) errors.push('SECRET_ENCRYPTION_KEY must contain at least 32 characters in the hardened profile');
+    // A key that was moved to a file is random, or about to be replaced by a random one
+    if (encryptionKey.length < 32 && !(encryptionKey === '' && fs.existsSync(path.join(config.dataDir, 'secrets.key')))) errors.push('SECRET_ENCRYPTION_KEY must contain at least 32 characters in the hardened profile');
     if (config.proxmox.enabled && !config.proxmox.verifyTls) {
       errors.push('PROXMOX_VERIFY_TLS must be true in the hardened profile');
     }

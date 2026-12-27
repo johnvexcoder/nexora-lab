@@ -4,6 +4,7 @@ import { currentOrNext, nextTime } from '../alerts/mutes';
 import { simulated } from '../alerts/store';
 import { getDb } from '../db/database';
 import type { MetricsProvider } from '../providers/types';
+import { pushApproval } from '../push/devices';
 import { dispatchNotification } from '../services/notificationBus';
 import { CHECKS, fill, scheduleDays, type Book, type Step } from './book';
 import { actionOf, aim, effectOf, obstacleTo } from './catalog';
@@ -148,6 +149,16 @@ export function withDefaults(book: Pick<Book, 'inputs'>, given: Record<string, s
   return Object.fromEntries(book.inputs.map((i) => [i.name, (given[i.name] ?? '').trim() || i.default]));
 }
 
+/** Where and with what a runbook would run, or why it can't. Without hosts it takes those it names. */
+export function prepareRun(hosts: Hosts, book: Book, given: { hosts: string[]; inputs: Record<string, string> }): { inputs: Record<string, string>; stages: string[][] } | string {
+  const wanted = given.hosts.length > 0 ? given.hosts : book.hosts;
+  if (wanted.length === 0) return 'Pick the hosts it should run on.';
+  const unknown = wanted.filter((k) => !hosts.get(k));
+  if (unknown.length > 0) return `Not there any more: ${unknown.join(', ')}`;
+  const inputs = withDefaults(book, given.inputs);
+  return missingInput(book, inputs) ?? { inputs, stages: stagesOf(book.order, [...new Set(wanted.map((k) => hosts.get(k)!.key))]) };
+}
+
 export function startRun(hosts: Hosts, o: StartInput, by: Actor, now = Date.now()): Run {
   const lane = (key: string): Lane => ({ host: key, name: hosts.get(key)?.name ?? key, status: 'waiting', steps: o.steps.map(() => ({ status: 'waiting' })), since: 0 });
   const state: RunState = { inputs: o.inputs, stages: o.stages.filter((s) => s.length > 0).map((s) => s.map(lane)) };
@@ -200,6 +211,7 @@ function tell(run: Run, title: string, severity: 'warning' | 'critical'): void {
   const text = [run.message, `Hosts: ${hosts.slice(0, 5).join(', ')}${hosts.length > 5 ? ` and ${hosts.length - 5} more` : ''}`].filter(Boolean).join('\n');
   const now = Date.now();
   dispatchNotification({ id: `ntf-${simulated() ? 'demo-' : ''}run-${run.id}-${run.status}-${now}`, title, message: text, severity, timestamp: now, read: false });
+  if (run.status === 'approval') pushApproval({ title, body: text, path: `/runbooks/runs/${run.id}`, tag: `run-${run.id}` });
   // Whoever started it by hand is looking anyway
   if (run.cause !== 'manual' || run.status === 'approval') announceSystem(title, text, severity);
 }

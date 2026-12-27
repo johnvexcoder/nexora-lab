@@ -1,17 +1,22 @@
 import { api } from './client';
+import type { PushDevice, PushState, PushWishes } from '@/types/push';
+import type { SiteInput, SitesResponse } from '@/types/sites';
 import type {
   AuditResponse,
   BackupMeta,
   BackupStatus,
   FeatureStatus,
-  IntegrationsResponse,
-  IntegrationPublic,
   LoginResponse,
   MeResponse,
   PublicUser,
+  RecoveryStatus,
   SecurityHealth,
   SettingsResponse,
+  SignInOptions,
   SnapshotMeta,
+  SsoConfig,
+  SsoSettingsResponse,
+  StepUpState,
   UserSession,
 } from '@/types/auth';
 import type {
@@ -43,6 +48,25 @@ import type {
   RunDetail,
   TerminalSession,
 } from '@/types/operate';
+import type {
+  AiConnection,
+  AiModel,
+  ApiToken,
+  ChatDetail,
+  ChatEvent,
+  ChatSummary,
+  ConnectionInput,
+  CopilotInfo,
+  CopilotSettings,
+  CopilotSettingsResponse,
+  Digest,
+  IncidentInsight,
+  IncidentSummary,
+  PageContext,
+  Suggestion,
+  TokenScope,
+  TokensResponse,
+} from '@/types/ai';
 import type { Board, BoardDetail, BoardSummary, BoardTemplate, PlaceHost, PublicStatusPage, StatusPageInput, Wall, WallInput, WallShow } from '@/types/boards';
 import type {
   BootStats,
@@ -109,6 +133,20 @@ export const endpoints = {
     usual: (params: URLSearchParams) => api.get<UsualResult>(`/metrics/usual?${params}`),
   },
 
+  push: {
+    list: () => api.get<PushState>('/push'),
+    save: (device: { endpoint: string; keys: { p256dh: string; auth: string }; wishes?: PushWishes }) => api.put<{ device: PushDevice }>('/push', device),
+    remove: (id: string) => api.delete<{ ok: true }>(`/push/${encodeURIComponent(id)}`),
+    test: (id: string) => api.post<{ ok: true }>(`/push/${encodeURIComponent(id)}/test`),
+  },
+
+  sites: {
+    list: () => api.get<SitesResponse>('/sites'),
+    create: (site: SiteInput) => api.post<{ site: { id: string } }>('/sites', site),
+    update: (id: string, site: SiteInput) => api.put<{ site: { id: string } }>(`/sites/${encodeURIComponent(id)}`, site),
+    remove: (id: string) => api.delete<{ ok: true }>(`/sites/${encodeURIComponent(id)}`),
+  },
+
   alerts: {
     incidents: (params: URLSearchParams) => api.get<IncidentList>(`/alerts/incidents?${params}`),
     incident: (id: number) => api.get<IncidentDetail>(`/alerts/incidents/${id}`),
@@ -165,6 +203,42 @@ export const endpoints = {
     recording: (id: string) => api.text(`/operate/terminals/${encodeURIComponent(id)}/recording`),
   },
 
+  ai: {
+    info: () => api.get<CopilotInfo>('/ai'),
+    settings: () => api.get<CopilotSettingsResponse>('/ai/settings'),
+    saveSettings: (settings: Partial<CopilotSettings>) => api.put<{ ok: true }>('/ai/settings', settings),
+
+    models: (body: Partial<ConnectionInput> & { id?: string }) => api.post<{ models: AiModel[] }>('/ai/models', body),
+    createConnection: (body: ConnectionInput) => api.post<{ connection: AiConnection }>('/ai/connections', body),
+    updateConnection: (id: string, body: ConnectionInput) => api.put<{ connection: AiConnection }>(`/ai/connections/${encodeURIComponent(id)}`, body),
+    removeConnection: (id: string) => api.delete<{ ok: true }>(`/ai/connections/${encodeURIComponent(id)}`),
+    testConnection: (id: string) => api.post<{ test: NonNullable<AiConnection['test']>; connection: AiConnection }>(`/ai/connections/${encodeURIComponent(id)}/test`),
+    useConnection: (id: string) => api.post<{ ok: true }>(`/ai/connections/${encodeURIComponent(id)}/use`),
+
+    chats: () => api.get<{ chats: ChatSummary[] }>('/ai/chats'),
+    chat: (id: string) => api.get<ChatDetail>(`/ai/chats/${encodeURIComponent(id)}`),
+    removeChat: (id: string) => api.delete<{ ok: true }>(`/ai/chats/${encodeURIComponent(id)}`),
+    ask: (body: { chat?: string; text?: string; page?: PageContext; timeZone: string }, signal: AbortSignal) => api.stream<ChatEvent>('/ai/chat', body, signal),
+
+    suggestions: () => api.get<{ suggestions: Suggestion[] }>('/ai/suggestions'),
+    suggestion: (id: string) => api.get<{ suggestion: Suggestion }>(`/ai/suggestions/${encodeURIComponent(id)}`),
+    approve: (id: string) => api.post<{ operation?: string; run?: number }>(`/ai/suggestions/${encodeURIComponent(id)}/approve`),
+    dismiss: (id: string) => api.post<{ ok: true }>(`/ai/suggestions/${encodeURIComponent(id)}/dismiss`),
+
+    insight: (incident: number) => api.get<IncidentInsight>(`/ai/incidents/${incident}`),
+    summarise: (incident: number) => api.post<{ summary: IncidentSummary | null }>(`/ai/incidents/${incident}/summary`),
+
+    digests: () => api.get<{ days: string[]; enabled: boolean; hour: number }>('/ai/digests'),
+    digest: (day: string) => api.get<{ digest: Digest }>(`/ai/digests/${encodeURIComponent(day)}`),
+    makeDigest: () => api.post<{ digest: Digest }>('/ai/digests'),
+  },
+
+  tokens: {
+    list: (all = false) => api.get<TokensResponse>(`/tokens${all ? '?all=1' : ''}`),
+    create: (body: { name: string; scopes: TokenScope[]; days: number | null }) => api.post<{ token: string; id: ApiToken['id'] }>('/tokens', body),
+    remove: (id: string) => api.delete<{ ok: true }>(`/tokens/${encodeURIComponent(id)}`),
+  },
+
   logs: {
     overview: () => api.get<LogOverview>('/logs/overview'),
     search: (params: URLSearchParams) => api.get<LogSearchPage>(`/logs/search?${params}`),
@@ -186,9 +260,7 @@ export const endpoints = {
       content: string;
       to: string[];
       severity?: 'info' | 'warning' | 'critical';
-      priority?: string;
-      fromName?: string;
-    }) => api.post<{ ok: true; notification?: Notification }>('/notifications/dispatch-note', body),
+    }) => api.post<{ ok: true }>('/notifications/dispatch-note', body),
   },
 
   boards: {
@@ -240,6 +312,7 @@ export const endpoints = {
   },
 
   auth: {
+    options: () => api.get<SignInOptions>('/auth/options'),
     me: () => api.get<MeResponse>('/auth/me'),
     login: (body: {
       username: string;
@@ -249,24 +322,22 @@ export const endpoints = {
       twoFactorMethod?: string;
     }) => api.post<LoginResponse>('/auth/login', body),
     logout: () => api.post<{ ok: true }>('/auth/logout'),
-    stepUp: () => api.get<{ method: 'totp' | 'password'; until: number | null }>('/auth/step-up'),
+    stepUp: () => api.get<StepUpState>('/auth/step-up'),
     confirmStepUp: (body: { code: string } | { password: string }) => api.post<{ until: number }>('/auth/step-up', body),
-    changePassword: (body: { currentPassword: string; newPassword: string }) =>
+    changePassword: (body: { currentPassword: string; newPassword: string; /** API tokens and devices with notifications go as well. */ everything?: boolean }) =>
       api.post<{ ok: true }>('/auth/change-password', body),
     sessions: () => api.get<{ sessions: UserSession[] }>('/auth/sessions'),
     terminateSession: (id: string) => api.post<{ ok: true }>(`/auth/sessions/${id}/terminate`),
     terminateAll: () => api.post<{ ok: true; revoked: number }>('/auth/sessions/terminate-all'),
-    twoFactorSetup: (body: { password: string }) =>
+    twoFactorSetup: (body: { password?: string }) =>
       api.post<{ secret: string; recoveryCodes: string[]; otpauth: string }>('/auth/2fa/setup', body),
     twoFactorVerify: (body: { code: string }) => api.post<{ ok: true }>('/auth/2fa/verify-setup', body),
-    twoFactorDisable: (body: { password: string }) => api.post<{ ok: true }>('/auth/2fa/disable', body),
-    twoFactorRegenerate: (body: { password: string }) =>
-      api.post<{ secret: string; recoveryCodes: string[] }>('/auth/2fa/regenerate-recovery', body),
+    twoFactorDisable: (body: { password?: string }) => api.post<{ ok: true }>('/auth/2fa/disable', body),
+    twoFactorRegenerate: (body: { password?: string }) =>
+      api.post<{ recoveryCodes: string[] }>('/auth/2fa/regenerate-recovery', body),
 
     twoFactorSendEmail: (body: { twoFactorToken: string }) =>
       api.post<{ ok: true; resentAfterSec: number }>('/auth/2fa/email/send', body),
-    twoFactorQuestion: (body: { twoFactorToken: string }) =>
-      api.post<{ question: string }>('/auth/2fa/question', body),
 
     emailOtpEnable: (body: { password: string; email: string }) => api.post<{ ok: true }>('/auth/2fa/email/enable', body),
     emailOtpDisable: (body: { password: string }) => api.post<{ ok: true }>('/auth/2fa/email/disable', body),
@@ -275,15 +346,7 @@ export const endpoints = {
       api.post<{ ok: true }>('/auth/security-questions/setup', body),
     securityQuestionsClear: (body: { password: string }) => api.post<{ ok: true }>('/auth/security-questions/clear', body),
 
-    recoveryStatus: () =>
-      api.get<{
-        questionsConfigured: boolean;
-        email: string | null;
-        emailOtpEnabled: boolean;
-        smtpConfigured: boolean;
-      }>('/auth/recovery/status'),
-    recoveryOptions: (username: string) =>
-      api.get<{ methods: string[] }>(`/auth/recovery/options?username=${encodeURIComponent(username)}`),
+    recoveryStatus: () => api.get<RecoveryStatus>('/auth/recovery/status'),
     recoveryStart: (body: { username: string }) =>
       api.post<{
         recoveryToken: string | null;
@@ -292,13 +355,23 @@ export const endpoints = {
         emailMasked?: string | null;
       }>('/auth/recovery/start', body),
     recoveryQuestions: (body: { recoveryToken: string; answers: string[] }) =>
-      api.post<{ resetToken: string }>('/auth/recovery/questions', body),
+      api.post<{ resetToken: string; twoFactorRequired: boolean }>('/auth/recovery/questions', body),
     recoveryEmail: (body: { recoveryToken: string }) =>
       api.post<{ ok: true; resentAfterSec: number }>('/auth/recovery/email', body),
     recoveryEmailVerify: (body: { recoveryToken: string; code: string }) =>
-      api.post<{ resetToken: string }>('/auth/recovery/email-verify', body),
-    recoveryReset: (body: { resetToken: string; newPassword: string }) =>
+      api.post<{ resetToken: string; twoFactorRequired: boolean }>('/auth/recovery/email-verify', body),
+    recoveryReset: (body: { resetToken: string; newPassword: string; code?: string }) =>
       api.post<{ ok: true }>('/auth/recovery/reset', body),
+
+    sso: {
+      me: () => api.get<SignInOptions & { identity: { label: string; since: number } | null }>('/auth/sso/me'),
+      /** Both answer with the page of the provider to open. */
+      link: () => api.post<{ url: string }>('/auth/sso/link'),
+      stepUp: () => api.post<{ url: string }>('/auth/sso/step-up'),
+      unlink: () => api.delete<{ ok: true }>('/auth/sso/link'),
+      settings: () => api.get<SsoSettingsResponse>('/auth/sso/settings'),
+      save: (body: SsoConfig & { clientSecret?: string }) => api.put<SsoSettingsResponse>('/auth/sso/settings', body),
+    },
   },
 
   admin: {
@@ -360,22 +433,6 @@ export const endpoints = {
       restore: (id: string) =>
         api.post<{ ok: true; integrationsRestored: number }>(`/admin/snapshots/${id}/restore`),
       remove: (id: string) => api.delete<{ ok: true }>(`/admin/snapshots/${id}`),
-    },
-
-    integrations: {
-      list: () => api.get<IntegrationsResponse>('/admin/integrations'),
-      create: (body: {
-        name: string;
-        kind: string;
-        enabled?: boolean;
-        config?: Record<string, unknown>;
-        secrets?: Record<string, string>;
-      }) => api.post<{ integration: IntegrationPublic }>('/admin/integrations', body),
-      update: (id: string, body: Record<string, unknown>) =>
-        api.put<{ integration: IntegrationPublic }>(`/admin/integrations/${id}`, body),
-      remove: (id: string) => api.delete<{ ok: true }>(`/admin/integrations/${id}`),
-      test: (id: string) =>
-        api.post<{ ok: boolean; latencyMs?: number; error?: string }>(`/admin/integrations/${id}/test`),
     },
 
     backups: {

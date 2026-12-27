@@ -2,6 +2,7 @@ import { getDb } from '../db/database';
 import { Directory } from '../logs/service';
 import type { MetricsProvider } from '../providers/types';
 import { getSetting } from '../security/settings';
+import { pushIncident } from '../push/devices';
 import { dispatchNotification } from '../services/notificationBus';
 import { fmtDuration, fmtTime } from '../services/time';
 import type { Notification } from '../types';
@@ -230,6 +231,7 @@ function announceDue(now: number, hosts: HostRef[]): void {
       timestamp: now, read: false, serverId: host?.id, incidentId: incident.id,
     };
     dispatchNotification(notification);
+    pushIncident(incident, { title: message.title, body: notification.message, severity: message.severity });
   }
 }
 

@@ -25,9 +25,7 @@ export function EmptyState({ title, copy, icon, action, className }: EmptyStateP
         className,
       )}
     >
-      <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-surface-border bg-surface-elevated/50 text-text-muted">
-        {icon}
-      </div>
+      {icon && <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-surface-border bg-surface-elevated/50 text-text-muted">{icon}</div>}
       <div>
         <h3 className="text-sm font-semibold text-text-primary">{title}</h3>
         {copy && <p className="mt-1 max-w-md text-xs leading-relaxed text-text-muted">{copy}</p>}

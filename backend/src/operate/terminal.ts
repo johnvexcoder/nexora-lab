@@ -9,8 +9,7 @@ import { simulated } from '../alerts/store';
 import { config } from '../config';
 import { getDb } from '../db/database';
 import { audit } from '../security/audit';
-import { roleHasPermission } from '../security/permissions';
-import { loadSessionByCookieHeader, type AuthContext } from '../security/session';
+import { can, loadSessionByCookieHeader, type AuthContext } from '../security/session';
 import { getBoolSetting, getIntSetting } from '../security/settings';
 import { converse, type OperatorSession } from './channel';
 import { demoShell } from './demoShell';
@@ -151,7 +150,7 @@ export function handleTerminalUpgrade(req: IncomingMessage, socket: Duplex, head
   const origin = req.headers.origin;
   const refuse = (status: string) => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
   // Another site must not be able to open one with this browser's cookie
-  if (!origin || !config.corsOrigin.split(',').map((v) => v.trim()).includes(origin)) return void refuse('403 Forbidden');
+  if (!origin || !config.origins.includes(origin)) return void refuse('403 Forbidden');
   if (!loadSessionByCookieHeader(req.headers.cookie)) return void refuse('401 Unauthorized');
   wss.handleUpgrade(req, socket, head, (ws) => greet(ws, req.headers.cookie));
 }
@@ -271,7 +270,7 @@ function serve(ws: WebSocket, auth: AuthContext, t: Ticket, cookie: string | und
     const now = loadSessionByCookieHeader(cookie);
     const locked = halted();
     if (!now || now.sessionId !== auth.sessionId) stop('You are not signed in any more.');
-    else if (!roleHasPermission(now.user.role, 'terminal.open')) stop('You may not use terminals any more.');
+    else if (!can(now, 'terminal.open')) stop('You may not use terminals any more.');
     else if (locked) stop(locked);
     else if (Date.now() - lastKey > Math.max(1, getIntSetting('terminal.idleMinutes', 15)) * 60_000) stop('Closed because nothing was typed for a while.');
     else if (Date.now() - started > MAX_HOURS * 3_600_000) stop(`Closed after ${MAX_HOURS} hours.`);

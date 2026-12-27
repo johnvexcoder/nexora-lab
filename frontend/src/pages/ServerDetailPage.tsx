@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { useSiteOf } from '@/hooks/useSites';
 import { Activity, Box, ChartLine, Check, Copy, RefreshCw, ScrollText } from 'lucide-react';
 import { ActiveIncidents } from '@/components/alerts/ActiveIncidents';
 import { MetricChart, METRIC_DEFS } from '@/components/charts/MetricChart';
@@ -35,6 +36,7 @@ const GUEST_COLUMNS = { type: true, os: true, ip: true, temp: false, uptime: tru
 
 export default function ServerDetailPage() {
   const { id = '' } = useParams<{ id: string }>();
+  const site = useSiteOf(id);
   const { servers, loading, error, connected } = useTelemetry();
   const { clusters } = useClusters();
   const server = servers.find((item) => item.spec.id === id);
@@ -94,7 +96,7 @@ export default function ServerDetailPage() {
                 <>
                   {' '}
                   on{' '}
-                  <Link to={`/servers/${encodeURIComponent(row.parentId!)}`} className="text-text-secondary hover:text-text-primary hover:underline">
+                  <Link to={`/servers/${encodeURIComponent(row.parentId!)}`} className="text-text-secondary underline decoration-surface-border underline-offset-2 hover:text-text-primary hover:decoration-current">
                     {row.parentName}
                   </Link>
                 </>
@@ -110,6 +112,11 @@ export default function ServerDetailPage() {
               <Fact label="IP" mono copy={spec.ip}>
                 {spec.ip || '—'}
               </Fact>
+              {site && (
+                <Fact label="Site">
+                  <Link to={`/servers?site=${site.id}`} className="hover:underline">{site.name}</Link>
+                </Fact>
+              )}
               {spec.location && <Fact label="Location">{spec.location}</Fact>}
               <Fact label="Uptime">{offline ? '—' : formatUptimeShort(server.uptimeSeconds)}</Fact>
               <Fact label="Last seen">{server.lastSeen ? relativeTime(server.lastSeen) : 'never'}</Fact>
@@ -343,7 +350,8 @@ function Fact({ label, children, mono, copy }: { label: string; children: ReactN
   return (
     <div className="group flex min-w-0 items-center gap-1.5">
       <dt className="text-text-faint">{label}</dt>
-      <dd className={cn('truncate text-text-secondary', mono && 'font-mono')}>{children}</dd>
+      <dd className={cn('flex min-w-0 items-center gap-1.5 text-text-secondary', mono && 'font-mono')}>
+      <span className="truncate">{children}</span>
       {copy && navigator.clipboard && (
         <button
           type="button"
@@ -359,6 +367,7 @@ function Fact({ label, children, mono, copy }: { label: string; children: ReactN
           {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
         </button>
       )}
+      </dd>
     </div>
   );
 }
@@ -412,7 +421,7 @@ function Empty({ copy }: { copy: string }) {
 function EventItem({ event }: { event: Notification }) {
   return (
     <li className="flex items-start gap-2.5 px-4 py-2.5">
-      <span className={cn('mt-1.5 size-1.5 shrink-0 rounded-full', SEVERITY_META[event.severity].dot)} aria-label={event.severity} />
+      <span className={cn('mt-1.5 size-1.5 shrink-0 rounded-full', SEVERITY_META[event.severity].dot)} role="img" aria-label={SEVERITY_META[event.severity].label} />
       <div className="min-w-0 flex-1 leading-tight">
         <p className="truncate text-[13px] text-text-primary">{event.title}</p>
         <p className="mt-0.5 line-clamp-2 text-xs text-text-muted">{event.message}</p>

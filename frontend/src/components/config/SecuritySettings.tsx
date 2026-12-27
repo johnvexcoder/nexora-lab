@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fingerprint, Mail, Shield, ShieldCheck, Timer } from 'lucide-react';
 import { endpoints } from '@/api/endpoints';
-import { Section, Row, SaveBar, useSave, humanError } from './shared';
-import { Toggle, Input, Field } from '@/components/ui/forms';
+import { SsoSettings } from './SsoSettings';
+import { Section, SaveBar, useSave } from './shared';
+import { Toggle, Input, Field, Select } from '@/components/ui/forms';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
+import { useProven } from '@/hooks/useProven';
+import { useAuthStore } from '@/store/auth';
 import { relativeTime } from '@/lib/utils';
 
 interface SecurityForm {
@@ -15,6 +18,7 @@ interface SecurityForm {
   lockoutMinutes: string;
   loginRateLimitPerMinute: string;
   passwordPolicyMinLength: string;
+  auditDays: string;
 }
 
 interface SmtpForm {
@@ -25,10 +29,20 @@ interface SmtpForm {
   from: string;
   to: string;
   secure: boolean;
+  tls: string;
 }
+
+const TLS_HINT: Record<string, string> = {
+  verify: 'The safe choice, and right for every public mail service.',
+  any: 'For your own server with a certificate it made itself. Somebody in your network could pretend to be it and read the password.',
+  none: 'Everything, the password too, can be read on the way. Only for a server on the same machine.',
+};
 
 export function SecuritySettings() {
   const save = useSave();
+  const queryClient = useQueryClient();
+  const superAdmin = useAuthStore((s) => s.user?.role === 'SUPER_ADMIN');
+  const { proven, dialog } = useProven('This decides how safe Nexora is for everybody');
 
   const { data } = useQuery({
     queryKey: ['admin', 'settings'],
@@ -50,6 +64,7 @@ export function SecuritySettings() {
     lockoutMinutes: '15',
     loginRateLimitPerMinute: '10',
     passwordPolicyMinLength: '10',
+    auditDays: '365',
   });
 
   const [smtp, setSmtp] = useState<SmtpForm>({
@@ -60,6 +75,7 @@ export function SecuritySettings() {
     from: '',
     to: '',
     secure: false,
+    tls: 'verify',
   });
 
   useEffect(() => {
@@ -71,6 +87,7 @@ export function SecuritySettings() {
       lockoutMinutes: settings['security.lockoutMinutes'] ?? '15',
       loginRateLimitPerMinute: settings['security.loginRateLimitPerMinute'] ?? '10',
       passwordPolicyMinLength: settings['security.passwordPolicyMinLength'] ?? '10',
+      auditDays: settings['security.auditDays'] ?? '365',
     });
     setSmtp({
       host: settings['security.smtpHost'] ?? '',
@@ -80,6 +97,7 @@ export function SecuritySettings() {
       from: settings['security.smtpFrom'] ?? '',
       to: settings['security.smtpTo'] ?? '',
       secure: settings['security.smtpSecure'] === 'true',
+      tls: settings['security.smtpTls'] || 'verify',
     });
   }, [settings]);
 
@@ -91,7 +109,6 @@ export function SecuritySettings() {
   const requireSymbol = settings?.['security.passwordPolicyRequireSymbol'] === 'true';
   const twoFactorEnabled = settings?.['security.twoFactorEnabled'] === 'true';
   const auditEnabled = settings?.['security.auditEnabled'] === 'true';
-  const csrfProtection = settings?.['security.csrfProtection'] === 'true';
 
   async function saveAll() {
     await save.run(async () => {
@@ -102,6 +119,7 @@ export function SecuritySettings() {
         'security.lockoutMinutes': num('lockoutMinutes'),
         'security.loginRateLimitPerMinute': num('loginRateLimitPerMinute'),
         'security.passwordPolicyMinLength': num('passwordPolicyMinLength'),
+        'security.auditDays': num('auditDays'),
       });
     });
   }
@@ -115,15 +133,18 @@ export function SecuritySettings() {
         'security.smtpFrom': smtp.from,
         'security.smtpTo': smtp.to,
         'security.smtpSecure': smtp.secure,
+        'security.smtpTls': smtp.tls,
       };
       if (smtp.password) payload['security.smtpPassword'] = smtp.password;
-      await endpoints.admin.settings.update(payload);
+      await proven(() => endpoints.admin.settings.update(payload));
+      await queryClient.invalidateQueries({ queryKey: ['admin', 'settings'] });
     });
   }
 
   async function toggle(key: string, next: boolean) {
     await save.run(async () => {
-      await endpoints.admin.settings.update({ [key]: next });
+      await proven(() => endpoints.admin.settings.update({ [key]: next }));
+      await queryClient.invalidateQueries({ queryKey: ['admin', 'settings'] });
     });
   }
 
@@ -207,22 +228,21 @@ export function SecuritySettings() {
         >
           <Toggle
             label="Two-factor auth"
-            description="Allow authenticator-app 2FA on this server. Enrolled users must enter a code at sign-in; each user turns it on from their Account tab."
+            description="Whoever has connected an authenticator app enters a code when signing in. Everybody connects theirs under Account."
+            disabled={twoFactorEnabled && !superAdmin}
             checked={twoFactorEnabled}
             onChange={(next) => void toggle('security.twoFactorEnabled', next)}
           />
           <Toggle
             label="Audit log"
-            description="Record security and management events"
+            description="Write down who changed what, and who signed in"
+            disabled={auditEnabled && !superAdmin}
             checked={auditEnabled}
             onChange={(next) => void toggle('security.auditEnabled', next)}
           />
-          <Toggle
-            label="CSRF protection"
-            description="Double-submit token on every mutation"
-            checked={csrfProtection}
-            onChange={(next) => void toggle('security.csrfProtection', next)}
-          />
+          <Field label="Keep the audit log (days)" hint="Older entries are deleted every night">
+            <Input type="number" min={7} max={3650} value={form.auditDays} onChange={(e) => setForm((f) => ({ ...f, auditDays: e.target.value }))} />
+          </Field>
         </Section>
       </div>
 
@@ -233,12 +253,13 @@ export function SecuritySettings() {
         action={
           <div className="flex items-center gap-2">
             <SaveBar busy={save.busy} saved={save.saved} error={save.error} />
-            <Button variant="outline" size="sm" onClick={() => void saveSmtp()} disabled={save.busy}>
+            <Button variant="outline" size="sm" onClick={() => void saveSmtp()} disabled={save.busy || !superAdmin}>
               Save SMTP
             </Button>
           </div>
         }
       >
+        {!superAdmin && <p className="text-xs text-text-muted">Only a super administrator can change the mail server, because codes for forgotten passwords go through it.</p>}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="SMTP Host" hint="e.g. smtp.gmail.com">
             <Input value={smtp.host} onChange={(e) => setSmtp((f) => ({ ...f, host: e.target.value }))} placeholder="smtp.gmail.com" />
@@ -255,14 +276,21 @@ export function SecuritySettings() {
           <Field label="Username" hint="SMTP auth username (leave blank if none)">
             <Input value={smtp.user} onChange={(e) => setSmtp((f) => ({ ...f, user: e.target.value }))} placeholder="SMTP username" autoComplete="off" />
           </Field>
-          <Field label="Password" hint={settings?.['security.smtpPassword'] ? 'Set (hidden) — leave blank to keep' : 'SMTP auth password'}>
+          <Field label="Password" hint={!settings?.['security.smtpPassword'] ? 'If the server wants one' : smtp.host !== settings['security.smtpHost'] ? 'Enter it again: it is only kept for the server it belongs to' : 'Stored encrypted. Leave empty to keep it.'}>
             <Input type="password" value={smtp.password} onChange={(e) => setSmtp((f) => ({ ...f, password: e.target.value }))} placeholder="••••••••" autoComplete="off" />
           </Field>
         </div>
-        <div className="mt-3">
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="Encryption" hint={TLS_HINT[smtp.tls]}>
+            <Select value={smtp.tls} onChange={(e) => setSmtp((f) => ({ ...f, tls: e.target.value }))}>
+              <option value="verify">Only with a trusted certificate</option>
+              <option value="any">Accept any certificate</option>
+              <option value="none">Encrypt only if possible</option>
+            </Select>
+          </Field>
           <Toggle
-            label="Use implicit TLS (port 465)"
-            description="Enable for port 465. Disable for port 587 (STARTTLS)."
+            label="Encrypted from the start"
+            description="On for port 465. Off for port 587, where it begins with STARTTLS."
             checked={smtp.secure}
             onChange={(next) => setSmtp((f) => ({ ...f, secure: next }))}
           />
@@ -275,6 +303,8 @@ export function SecuritySettings() {
           Save session & policy
         </Button>
       </div>
+
+      {superAdmin && <SsoSettings />}
 
       {health && (
         <Section
@@ -311,11 +341,12 @@ export function SecuritySettings() {
         </Section>
       )}
 
+      {dialog}
+
       <div className="flex items-center gap-1.5 text-[11px] text-text-muted">
         <Fingerprint className="h-3.5 w-3.5" />
         Passwords are hashed with scrypt; sessions are revocable server-side.
       </div>
-      {save.error && <div className="text-xs text-crit">{humanError(save.error)}</div>}
     </div>
   );
 }

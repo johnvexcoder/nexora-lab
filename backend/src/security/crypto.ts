@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 
 const SCRYPT_KEYLEN = 64;
-const SCRYPT_OPTS = { N: 2 ** 14, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 
 export function randomBytes(length: number): string {
   return crypto.randomBytes(length).toString('hex');
@@ -20,8 +19,27 @@ export function safeEqual(a: string, b: string): boolean {
 
 // ---- Passwords (scrypt) ----
 
+interface Cost {
+  N: number;
+  r: number;
+  p: number;
+}
+
+/** What OWASP asks for at least, with 32 MB for each. It stands in front of every hash, so it can grow. */
+const COST: Cost = { N: 2 ** 15, r: 8, p: 3 };
+/** Before the cost was written down. */
+const FIRST_COST: Cost = { N: 2 ** 14, r: 8, p: 1 };
+const PREFIX = `scrypt:${COST.N}:${COST.r}:${COST.p}:`;
+
+const optionsFor = (cost: Cost) => ({ ...cost, maxmem: 256 * cost.N * cost.r });
+
+function readHash(stored: string): { cost: Cost; hex: string } {
+  const [kind, N, r, p, hex] = stored.split(':');
+  return kind === 'scrypt' && hex ? { cost: { N: Number(N), r: Number(r), p: Number(p) }, hex } : { cost: FIRST_COST, hex: stored };
+}
+
 export function hashPassword(password: string, salt: string): string {
-  return crypto.scryptSync(password, salt, SCRYPT_KEYLEN, SCRYPT_OPTS).toString('hex');
+  return PREFIX + crypto.scryptSync(password, salt, SCRYPT_KEYLEN, optionsFor(COST)).toString('hex');
 }
 
 export function createPasswordHash(password: string): { hash: string; salt: string } {
@@ -29,9 +47,43 @@ export function createPasswordHash(password: string): { hash: string; salt: stri
   return { hash: hashPassword(password, salt), salt };
 }
 
-export function verifyPassword(password: string, salt: string, expectedHash: string): boolean {
-  const candidate = hashPassword(password, salt);
-  return safeEqual(candidate, expectedHash);
+export function verifyPassword(password: string, salt: string, stored: string): boolean {
+  const { cost, hex } = readHash(stored);
+  return safeEqual(crypto.scryptSync(password, salt, SCRYPT_KEYLEN, optionsFor(cost)).toString('hex'), hex);
+}
+
+/** Made with less than what is asked for now. */
+export const isWeakHash = (stored: string): boolean => !stored.startsWith(PREFIX);
+
+/** Hashing takes time and memory. Those who aren't signed in get two at a time, and the rest of Nexora goes on. */
+const AT_ONCE = 2;
+const MAX_WAITING = 30;
+let hashing = 0;
+const waiting: Array<() => void> = [];
+
+export class TooBusy extends Error {}
+
+/**
+ * The same as `verifyPassword`, without holding up everybody else. For a name
+ * that doesn't exist (`null`) it takes as long, so that the time tells nothing.
+ */
+export async function checkPassword(password: string, known: { salt: string; hash: string } | null): Promise<boolean> {
+  if (hashing >= AT_ONCE) {
+    if (waiting.length >= MAX_WAITING) throw new TooBusy('too many passwords are being checked');
+    // Whoever is done hands its place over
+    await new Promise<void>((resolve) => waiting.push(resolve));
+  } else hashing++;
+  try {
+    const { cost, hex } = known ? readHash(known.hash) : { cost: COST, hex: '' };
+    const made = await new Promise<Buffer>((resolve, reject) => {
+      crypto.scrypt(password, known?.salt ?? '0'.repeat(32), SCRYPT_KEYLEN, optionsFor(cost), (err, key) => (err ? reject(err) : resolve(key)));
+    });
+    return safeEqual(made.toString('hex'), hex) && known !== null;
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else hashing--;
+  }
 }
 
 // ---- Session tokens ----
@@ -115,13 +167,7 @@ export function hashRecoveryCode(code: string): string {
 
 /** Cryptographically random N-digit numeric code (default 6). */
 export function generateOtpCode(digits = 6): string {
-  const max = 10 ** digits;
-  const min = 10 ** (digits - 1);
-  let value = 0;
-  do {
-    value = crypto.randomInt(min, max);
-  } while (value === 0);
-  return String(value);
+  return String(crypto.randomInt(10 ** digits)).padStart(digits, '0');
 }
 
 /** Normalise a security-question answer before hashing/comparing. */
@@ -129,14 +175,17 @@ export function normalizeAnswer(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-/** Hash a security-question answer (never stored in plaintext). */
+/** Like a password: an answer is short and easy to guess, so guessing has to be slow. */
 export function hashAnswer(value: string): string {
-  return sha256(normalizeAnswer(value));
+  const { hash, salt } = createPasswordHash(normalizeAnswer(value));
+  return `${salt}:${hash}`;
 }
 
-export function verifyRecoveryCode(code: string, hashes: string[]): boolean {
-  const candidate = sha256(code.toUpperCase());
-  return hashes.some((h) => safeEqual(h, candidate));
+export async function checkAnswer(value: string, stored: string): Promise<boolean> {
+  const at = stored.indexOf(':');
+  // Earlier versions kept a plain SHA-256
+  if (at < 0) return safeEqual(sha256(normalizeAnswer(value)), stored);
+  return checkPassword(normalizeAnswer(value), { salt: stored.slice(0, at), hash: stored.slice(at + 1) });
 }
 
 // ---- AES-256-GCM secret encryption (at-rest) ----

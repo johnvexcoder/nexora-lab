@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import zlib from 'node:zlib';
 import type { Server } from 'node:http';
 
 const ADMIN_PASSWORD = 'Zq7!mN4pRt9W';
@@ -135,7 +136,7 @@ before(async () => {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 
-  // Login as admin (session + csrf), then create the agent (CSRF-exempt under /api/agent/).
+  // Login as admin (session + csrf), then create the agent.
   const login = await fetch(base + '/api/auth/login', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -143,9 +144,9 @@ before(async () => {
   });
   assert.equal(login.status, 200, 'admin login failed');
   const jar = parseJar(login.headers.get('set-cookie') || '');
-  const created = await fetch(base + '/api/agent/', {
+  const created = await fetch(base + '/api/admin/agents', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', cookie: cookieHeader(jar) },
+    headers: { 'content-type': 'application/json', cookie: cookieHeader(jar), 'x-csrf-token': decodeURIComponent(jar.csrf ?? '') },
     body: JSON.stringify({ hostId: HOST_ID, hostName: 't-host-1' }),
   });
   const createdBody = await created.text();
@@ -263,14 +264,49 @@ describe('Core↔Agent cross-repository telemetry integration', () => {
     assert.equal(row.cpu_usage, 30);
   });
 
-  it('heartbeat-check marks stale agents offline', async () => {
-    const db = getDb();
-    db.prepare('UPDATE agents SET last_report_at = ? WHERE host_id = ?').run(Date.now() - 60_000, HOST_ID);
-    const jar = parseJar((await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD }) })).headers.get('set-cookie') || '');
-    const r = await fetch(base + '/api/agent/heartbeat-check', { method: 'POST', headers: { 'content-type': 'application/json', cookie: cookieHeader(jar) } });
-    assert.equal(r.status, 200);
-    const body = (await r.json()) as { markedOffline: number };
-    assert.ok(body.markedOffline >= 1);
-    assert.equal(agentRow().status, 'offline');
+  it('survives whatever a host reports', async () => {
+    const { AgentMetricsProvider } = await import('../providers/agentMetricsProvider');
+    const look = async () => {
+      const provider = new AgentMetricsProvider();
+      await provider.start();
+      provider.stop();
+      return provider.getServers().map((x) => x.containers?.map((c) => c.name));
+    };
+    const report = (data: unknown) => postAgent('/api/agent/report', { ...reportBody, plugins: [{ plugin: 'docker', collectedAt: Date.now(), data }] }, keyHeaders());
+    const good = { id: 'a', name: 'web', running: true, image: 'nginx' };
+    for (const [containers, kept] of [[{}, []], [[null], []], [5, []], ['x', []], [[good, null, { name: 7 }, []], ['web']], [[{ ...good, name: 'n'.repeat(5_000), ports: [1, 'p'] }], ['n'.repeat(255)]], [Array.from({ length: 3_000 }, (_, i) => ({ ...good, name: `c${i}` })), 1_000]] as Array<[unknown, string[] | number]>) {
+      assert.equal((await report({ containers })).status, 200);
+      const [names] = await look();
+      if (typeof kept === 'number') assert.equal(names?.length, kept);
+      else assert.deepEqual(names, kept);
+    }
+    // What an earlier version stored was not checked
+    for (const stored of ['{}', '[null]', 'null', '5', 'nonsense']) {
+      getDb().prepare('UPDATE agents SET containers_json = ?, tags_json = ?, plugins_json = ? WHERE host_id = ?').run(stored, stored, stored, HOST_ID);
+      assert.deepEqual(await look(), [[]], stored);
+    }
+    assert.equal((await postAgent('/api/agent/report', { ...reportBody, plugins: [{ plugin: 'linux', collectedAt: 1, data: { cpu: { usagePercent: {} }, memory: 7, tags: [1], network: { downMbps: 'x' } } }, { plugin: 'made-up', collectedAt: 1, data: { x: 'y' } }] }, keyHeaders())).status, 200);
+    assert.ok(!agentRow().plugins_json.includes('made-up'));
+    assert.equal((await look()).length, 1);
+  });
+
+  it('keeps events for a while, not for good', async () => {
+    const { pruneEvents } = await import('../routes/agent');
+    const event = (id: string, timestamp: number) => ({ id, timestamp, severity: 'info', plugin: 'linux', resource: 'r', message: 'm', previousState: 'a', currentState: 'b' });
+    getDb().prepare('DELETE FROM agent_events').run();
+    assert.equal((await postAgent('/api/agent/events', { hostId: HOST_ID, events: [event('old', Date.now() - 100 * 86_400_000), event('ahead', Date.now() + 900 * 86_400_000), event('new', Date.now())] }, keyHeaders())).status, 200);
+    pruneEvents(Date.now());
+    assert.deepEqual(getDb().prepare("SELECT substr(id, instr(id, ':') + 1) FROM agent_events ORDER BY 1").pluck().all(), ['ahead', 'new']);
+    pruneEvents(Date.now() + 91 * 86_400_000);
+    assert.equal(getDb().prepare('SELECT count(*) FROM agent_events').pluck().get(), 0);
+  });
+
+  it('reads little from strangers and nothing packed', async () => {
+    const send = (body: Buffer | string, headers: Record<string, string>) => fetch(`${base}/api/agent/report`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: body as never }).then((r) => r.status);
+    const big = JSON.stringify({ x: 'a'.repeat(100_000) });
+    assert.equal(await send(big, {}), 413);
+    assert.equal(await send(big, { 'x-agent-key': 'hl_wrong' }), 413);
+    assert.equal(await send(JSON.stringify({ ...reportBody, note: 'a'.repeat(100_000) }), keyHeaders()), 200);
+    assert.equal(await send(zlib.gzipSync('['.repeat(1_000_000)), { 'content-encoding': 'gzip', ...keyHeaders() }), 415);
   });
 });

@@ -1,30 +1,27 @@
-import { randomBytes } from './crypto';
-import { getBoolSetting } from './settings';
+import type { Response } from 'express';
+import { config } from '../config';
+import { randomBytes, safeEqual } from './crypto';
 
 /**
  * Double-submit CSRF protection.
  *
- * On a successful login we set a NON-httpOnly `csrf` cookie (random value).
- * Every state-changing request must send it back as the `X-CSRF-Token`
- * header. An attacker cannot read or set cookie values from another origin,
- * and `SameSite=Lax` blocks most cross-site sends anyway — two independent
- * layers.
+ * Signing in sets a `csrf` cookie that scripts of this page can read. Every
+ * request that changes something has to repeat it in the `X-CSRF-Token`
+ * header. A page elsewhere can neither read that cookie nor send that header,
+ * and `SameSite=Lax` keeps most such requests from having cookies at all.
+ * There is no switch for this: nothing works better without it.
  */
 
 export const CSRF_COOKIE = 'csrf';
 export const CSRF_HEADER = 'x-csrf-token';
 
-export function generateCsrfToken(): string {
-  return randomBytes(16);
+export function setCsrfCookie(res: Response, maxAgeMs: number): string {
+  const token = randomBytes(16);
+  res.cookie(CSRF_COOKIE, token, { httpOnly: false, sameSite: 'lax', secure: config.cookieSecure, path: '/', maxAge: maxAgeMs });
+  return token;
 }
 
-export function csrfEnabled(): boolean {
-  return getBoolSetting('security.csrfProtection');
-}
-
-/** True when the token is valid (or CSRF protection is disabled). */
 export function validateCsrf(cookieToken: string | undefined, headerToken: string | undefined): boolean {
-  if (!csrfEnabled()) return true;
   if (!cookieToken || !headerToken) return false;
-  return cookieToken.length === 32 && headerToken.length === 32 && cookieToken === headerToken;
+  return cookieToken.length === 32 && safeEqual(cookieToken, headerToken);
 }

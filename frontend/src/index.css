@@ -71,6 +71,9 @@
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: 1rem;
 
+  /* Room for the copilot beside a page */
+  --breakpoint-3xl: 100rem;
+
   /* Density: every spacing utility derives from this, see [data-density] */
   --spacing: var(--density-spacing);
 
@@ -140,9 +143,9 @@
     --overlay: 255 255 255;
 
     --text-primary: 236 237 240;   /* #ECEDF0 */
-    --text-secondary: 160 164 172; /* #A0A4AC */
-    --text-muted: 110 115 124;     /* #6E737C */
-    --text-faint: 74 78 86;        /* #4A4E56 */
+    --text-secondary: 172 176 184; /* #ACB0B8 */
+    --text-muted: 139 144 154;     /* #8B909A */
+    --text-faint: 128 132 142;     /* #80848E, as faint as AA allows */
 
     --success: 74 222 128; /* #4ADE80 */
     --warn: 245 165 36;    /* #F5A524 */
@@ -177,13 +180,14 @@
 
     --text-primary: 17 18 21;
     --text-secondary: 77 81 90;
-    --text-muted: 117 121 130;
-    --text-faint: 160 164 172;
+    --text-muted: 96 100 109;
+    --text-faint: 105 109 118;
 
-    --success: 22 163 74;
-    --warn: 202 128 4;
-    --crit: 220 38 38;
-    --info: 37 99 235;
+    /* Deep enough to be read on a tint of themselves */
+    --success: 15 108 49;
+    --warn: 132 84 3;
+    --crit: 179 29 29;
+    --info: 20 81 216;
 
     --series-1: 5 150 105;   /* #059669 */
     --series-2: 47 134 234;  /* #2F86EA */
@@ -212,13 +216,13 @@
 
   /* Light theme needs deeper accents for AA contrast on white */
   [data-theme='light'][data-accent='green'],
-  [data-theme='light']:not([data-accent]) { --accent: 5 150 105; --accent-hover: 4 120 87; --on-accent: 255 255 255; }
-  [data-theme='light'][data-accent='purple'] { --accent: 124 58 237; --accent-hover: 109 40 217; --on-accent: 255 255 255; }
-  [data-theme='light'][data-accent='blue'] { --accent: 37 99 235; --accent-hover: 29 78 216; --on-accent: 255 255 255; }
-  [data-theme='light'][data-accent='orange'] { --accent: 234 88 12; --accent-hover: 194 65 12; --on-accent: 255 255 255; }
-  [data-theme='light'][data-accent='red'] { --accent: 220 38 38; --accent-hover: 185 28 28; --on-accent: 255 255 255; }
-  [data-theme='light'][data-accent='pink'] { --accent: 219 39 119; --accent-hover: 190 24 93; --on-accent: 255 255 255; }
-  [data-theme='light'][data-accent='cyan'] { --accent: 8 145 178; --accent-hover: 14 116 144; --on-accent: 255 255 255; }
+  [data-theme='light']:not([data-accent]) { --accent: 4 107 75; --accent-hover: 3 84 59; --on-accent: 255 255 255; }
+  [data-theme='light'][data-accent='purple'] { --accent: 111 38 235; --accent-hover: 91 20 206; --on-accent: 255 255 255; }
+  [data-theme='light'][data-accent='blue'] { --accent: 20 81 216; --accent-hover: 16 64 172; --on-accent: 255 255 255; }
+  [data-theme='light'][data-accent='orange'] { --accent: 162 61 8; --accent-hover: 128 48 6; --on-accent: 255 255 255; }
+  [data-theme='light'][data-accent='red'] { --accent: 179 29 29; --accent-hover: 142 23 23; --on-accent: 255 255 255; }
+  [data-theme='light'][data-accent='pink'] { --accent: 174 29 93; --accent-hover: 138 23 74; --on-accent: 255 255 255; }
+  [data-theme='light'][data-accent='cyan'] { --accent: 6 102 125; --accent-hover: 5 80 98; --on-accent: 255 255 255; }
 
   /* Tailwind v4 defaults borders to currentColor; keep v3-style hairlines */
   *,
@@ -236,7 +240,6 @@
   }
 
   html {
-    scrollbar-gutter: stable;
     -webkit-text-size-adjust: 100%;
   }
 
@@ -350,15 +353,19 @@
     @apply outline-hidden focus:border-accent/60 focus:ring-2 focus:ring-accent/25;
   }
 
+  /* An arrow for select boxes, which lose theirs with `appearance-none` */
+  .select-chevron {
+    background-image: linear-gradient(45deg, transparent 50%, var(--color-text-muted) 50%), linear-gradient(135deg, var(--color-text-muted) 50%, transparent 50%);
+    background-position: right 1.05rem center, right 0.8rem center;
+    background-size: 0.25rem 0.25rem;
+    background-repeat: no-repeat;
+  }
+
   .tabular {
     font-variant-numeric: tabular-nums;
   }
 
   /* Small uppercase label used above values and in table headers */
-  .eyebrow {
-    @apply text-2xs font-medium tracking-[0.06em] text-text-muted uppercase;
-  }
-
   .fluid-h1 {
     font-size: clamp(1.25rem, 1.05rem + 0.9vw, 1.625rem);
   }
@@ -481,4 +488,9 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* A utility, so that it also works behind a variant */
+@utility eyebrow {
+  @apply text-2xs font-medium tracking-[0.06em] text-text-muted uppercase;
 }

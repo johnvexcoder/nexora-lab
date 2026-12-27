@@ -13,6 +13,7 @@ import { victoriaEnabled, victoriaStatus } from '../metrics/victoria';
 import type { MetricsProvider } from '../providers/types';
 import { applySensorFlags, featureEnabled } from '../security/features';
 import { requireAuthOrGuest } from '../security/middleware';
+import { mayMeasure, viewOf } from '../security/view';
 import { hit } from '../security/rateLimit';
 
 const MIN_WINDOW_MS = 60_000;
@@ -79,11 +80,13 @@ function series(result: HistoryResult, metric: MetricKey, hosts: Array<{ id: str
 export function createMetricsRouter(provider: MetricsProvider): Router {
   const router = Router();
   router.use(requireAuthOrGuest('servers.view', 'serverStatus'));
+  const viewFor = (req: Request) => viewOf({ signedIn: req.auth !== undefined, cookie: req.headers.cookie }, provider);
 
-  router.get('/catalog', (_req: Request, res: Response) => {
+  router.get('/catalog', (req: Request, res: Response) => {
+    const view = viewFor(req);
     const status = victoriaEnabled() ? victoriaStatus() : null;
     res.json({
-      metrics: visibleMetrics().map((k) => ({ key: k, label: METRICS[k].label, unit: METRICS[k].unit, decimals: METRICS[k].decimals })),
+      metrics: visibleMetrics().filter((k) => mayMeasure(view, k)).map((k) => ({ key: k, label: METRICS[k].label, unit: METRICS[k].unit, decimals: METRICS[k].decimals })),
       ranges: availableRanges(),
       store: {
         kind: status ? 'victoriametrics' : 'local',
@@ -107,6 +110,11 @@ export function createMetricsRouter(provider: MetricsProvider): Router {
       res.status(403).json({ error: 'feature_disabled' });
       return;
     }
+    const view = viewFor(req);
+    if (!mayMeasure(view, q.metric)) {
+      res.status(403).json({ error: 'forbidden' });
+      return;
+    }
 
     try {
       const now = Date.now();
@@ -120,7 +128,7 @@ export function createMetricsRouter(provider: MetricsProvider): Router {
       const wanted = q.host ? new Set(q.host) : null;
       const hosts = provider
         .getServers()
-        .filter((s) => !wanted || wanted.has(s.spec.id))
+        .filter((s) => view.sees(s) && (!wanted || wanted.has(s.spec.id)))
         .slice(0, MAX_HOSTS)
         .map((s) => ({ id: s.spec.id, name: s.spec.name }));
       const base = { metrics: [q.metric], hostIds: hosts.map((h) => h.id), agg: q.agg };
@@ -175,9 +183,14 @@ export function createMetricsRouter(provider: MetricsProvider): Router {
       res.status(403).json({ error: 'feature_disabled' });
       return;
     }
+    const view = viewFor(req);
+    if (!mayMeasure(view, q.metric)) {
+      res.status(403).json({ error: 'forbidden' });
+      return;
+    }
     try {
       const wanted = new Set([...(q.band ? [q.band] : []), ...q.host]);
-      const known = new Set(provider.getServers().map((s) => s.spec.id));
+      const known = new Set(provider.getServers().filter(view.sees).map((s) => s.spec.id));
       const grid = { from: q.from, to: q.to, stepMs: q.stepMs, count: Math.ceil((q.to - q.from) / q.stepMs) };
       const hosts = [];
       for (const id of [...wanted].filter((h) => known.has(h)).slice(0, MAX_USUAL_HOSTS)) {

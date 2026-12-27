@@ -5,10 +5,12 @@ import {
   requirePermission,
   requireRole,
   requireAnyPermission,
+  requireStepUp,
 } from '../security/middleware';
 import { getDb } from '../db/database';
-import {
+import { SECRET_MASK,
   getAllSettings,
+  getSetting,
   setSetting,
   getBoolSetting,
   getIntSetting,
@@ -17,7 +19,7 @@ import {
   getFeaturesMap,
 } from '../security/settings';
 import { audit, listAudit, auditActions } from '../security/audit';
-import { listUsers, getUserById, createUser, updateUser, deleteUser } from '../security/users';
+import { activeSuperAdmins, listUsers, getUserById, createUser, updateUser, deleteUser } from '../security/users';
 import { ROLES, type Role } from '../security/permissions';
 import { createBackup, listBackups, deleteBackup } from '../services/backups';
 import { backupStatus } from '../services/backupScheduler';
@@ -32,10 +34,16 @@ import {
   testIntegration,
   getIntegration,
   INTEGRATION_SECRET_FIELDS,
+  secretsToReenter,
+  type IntegrationInput,
   type IntegrationKind,
 } from '../services/integrations';
-import { revokeAllSessions } from '../security/session';
-import { verifyPassword, sha256, randomBytes } from '../security/crypto';
+import { revokeAllSessions, revokeAllSessionsForUser, stepUpUntil } from '../security/session';
+import { refusedPlaces } from '../providers/places';
+import { endAccess } from '../security/access';
+import { needsSuperAdmin, SETTING_RULES } from '../security/settingRules';
+import { sha256, randomBytes } from '../security/crypto';
+import { confirmed } from '../auth/signIn';
 import { assertSensitiveAllowed } from '../security/rateLimit';
 import { passwordStrength } from '../security/passwordPolicy';
 import { notifyDispatcher } from '../services/notifyDispatch';
@@ -51,51 +59,6 @@ import {
   TOKEN_TTL_MIN_MINUTES,
 } from '../services/agentEnrollment';
 import { getAgentCa, mtlsAdvert, CLIENT_CERT_DAYS } from '../security/agentPki';
-
-/**
- * Settings keys that can be changed via the API. Everything else (modes,
- * features, credentials) has dedicated endpoints with stronger checks.
- */
-const WRITABLE_SETTINGS = new Set([
-  'security.readOnly',
-  'security.sessionTimeoutMinutes',
-  'security.absoluteSessionHours',
-  'security.maxLoginAttempts',
-  'security.lockoutMinutes',
-  'security.loginRateLimitPerMinute',
-  'security.passwordPolicyMinLength',
-  'security.passwordPolicyRequireSymbol',
-  'security.twoFactorEnabled',
-  'security.auditEnabled',
-  'security.csrfProtection',
-  'security.smtpHost',
-  'security.smtpPort',
-  'security.smtpSecure',
-  'security.smtpUser',
-  'security.smtpPassword',
-  'security.smtpFrom',
-  'security.smtpTo',
-  'access.guest.enabled',
-  'access.guest.scopes',
-  'system.tags',
-  'backup.enabled',
-  'backup.retentionDaily',
-  'backup.retentionWeekly',
-  'backup.retentionMonthly',
-  'backup.hour',
-  'backup.minute',
-  'terminal.record',
-  'terminal.recordingDays',
-  'terminal.idleMinutes',
-  'updates.autoCheck',
-]);
-
-function normalizeSettingValue(key: string, value: unknown): string | null {
-  if (typeof value === 'boolean' || typeof value === 'string') return String(value);
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-  if (Array.isArray(value)) return JSON.stringify(value);
-  return null;
-}
 
 function isValidEmail(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value);
@@ -126,11 +89,8 @@ export function createAdminRouter(): Router {
   });
 
   // --- Settings ---
-  const SMTP_PASSWORD_MASK = '••••••••••';
   router.get('/settings', requireAuth, requirePermission('settings.view'), (_req: Request, res: Response) => {
-    const settings = getAllSettings();
-    if (settings['security.smtpPassword']) settings['security.smtpPassword'] = SMTP_PASSWORD_MASK;
-    res.json({ settings, writable: [...WRITABLE_SETTINGS] });
+    res.json({ settings: getAllSettings(), writable: Object.keys(SETTING_RULES) });
   });
 
   router.put('/settings', requireAuth, checkDemoRestriction, requirePermission('settings.manage'), (req: Request, res: Response) => {
@@ -144,29 +104,39 @@ export function createAdminRouter(): Router {
       res.status(400).json({ error: 'invalid_body' });
       return;
     }
-    const applied: string[] = [];
+    // First all of it is checked, then all of it is stored
+    const next: Array<[key: string, value: string]> = [];
     const invalid: string[] = [];
     for (const [key, value] of Object.entries(body)) {
-      if (!WRITABLE_SETTINGS.has(key)) {
+      const rule = Object.hasOwn(SETTING_RULES, key) ? SETTING_RULES[key] : null;
+      if (!rule) {
         invalid.push(key);
         continue;
       }
-      const normalized = normalizeSettingValue(key, value);
-      if (normalized === null) {
-        invalid.push(key);
-        continue;
+      const read = rule.read(value);
+      if (read === null) {
+        res.status(400).json({ error: 'invalid_setting', key, message: `${key.split('.').at(-1)!.replace(/([A-Z])/g, ' $1').replace(/^./, (c) => c.toUpperCase())} must be ${rule.what}.` });
+        return;
       }
-      if (key === 'security.smtpPassword') {
-        if (normalized === SMTP_PASSWORD_MASK || normalized === '') {
-          // Keep the existing stored secret unless the admin entered a new one.
-          if (normalized === '') setSetting(key, '');
-          applied.push(key);
-          continue;
-        }
-      }
-      setSetting(key, normalized);
-      applied.push(key);
+      next.push([key, read]);
     }
+    if (next.some(([key, value]) => needsSuperAdmin(key, value, getSetting(key)))) {
+      if (user.role !== 'SUPER_ADMIN') {
+        res.status(403).json({ error: 'forbidden', message: 'Only a super administrator can change this.' });
+        return;
+      }
+      if (stepUpUntil(req.auth!.sessionId) === null) {
+        res.status(403).json({ error: 'step_up_required', message: 'Confirm that it is you first.' });
+        return;
+      }
+    }
+    const applied = next.map(([key]) => key);
+    // Written down before the log may be switched off
+    if (applied.length > 0) audit({ ts: Date.now(), userId: user.id, username: user.username, role: user.role, ip: req.ip, userAgent: req.headers['user-agent'], action: 'settings.updated', target: applied.join(','), result: 'success' });
+    // The password stays with the server it was given for
+    const host = next.find(([key]) => key === 'security.smtpHost');
+    if (host && host[1] !== getSetting(host[0]) && !next.some(([key, value]) => key === 'security.smtpPassword' && value && value !== SECRET_MASK)) setSetting('security.smtpPassword', '');
+    for (const [key, value] of next) setSetting(key, value);
 
     // Guest master switch ↔ feature flag sync.
     if (applied.includes('access.guest.enabled')) {
@@ -175,7 +145,6 @@ export function createAdminRouter(): Router {
 
     if (applied.length > 0) {
       captureSnapshot('auto: settings change', user.username, `keys: ${applied.join(', ')}`);
-      audit({ ts: Date.now(), userId: user.id, username: user.username, role: user.role, ip: req.ip, userAgent: req.headers['user-agent'], action: 'settings.updated', target: applied.join(','), result: 'success' });
       notifyDispatcher.notifySettingsChange(user.username, 'updated settings', `Changed: ${applied.join(', ')}`);
     }
     res.json({ ok: true, applied, invalid });
@@ -211,7 +180,7 @@ export function createAdminRouter(): Router {
     res.json({ users: listUsers(), roles: ROLES });
   });
 
-  router.post('/users', requireAuth, checkDemoRestriction, requirePermission('users.manage'), (req: Request, res: Response) => {
+  router.post('/users', requireAuth, checkDemoRestriction, requirePermission('users.manage'), requireStepUp, (req: Request, res: Response) => {
     const user = req.auth!.user;
     if (!assertSensitiveAllowed(req)) {
       res.status(429).json({ error: 'too_many_requests' });
@@ -230,6 +199,10 @@ export function createAdminRouter(): Router {
     }
     if (role === 'GUEST') {
       res.status(400).json({ error: 'guest_is_not_a_user_role' });
+      return;
+    }
+    if (role === 'SUPER_ADMIN' && user.role !== 'SUPER_ADMIN') {
+      res.status(403).json({ error: 'forbidden', message: 'Only a super administrator can make another one.' });
       return;
     }
     const policyError = passwordStrength(password);
@@ -253,7 +226,7 @@ export function createAdminRouter(): Router {
     }
   });
 
-  router.put('/users/:id', requireAuth, checkDemoRestriction, requirePermission('users.manage'), (req: Request, res: Response) => {
+  router.put('/users/:id', requireAuth, checkDemoRestriction, requirePermission('users.manage'), requireStepUp, (req: Request, res: Response) => {
     const actor = req.auth!.user;
     const target = getUserById(req.params.id);
     if (!target) {
@@ -264,7 +237,12 @@ export function createAdminRouter(): Router {
       res.status(400).json({ error: 'cannot_modify_self' });
       return;
     }
-    const patch: { name?: string; role?: Role; disabled?: boolean; password?: string; mustChangePassword?: boolean; email?: string | null } = {};
+    // Otherwise an administrator could give a super administrator a new password, and sign in as them
+    if (actor.role !== 'SUPER_ADMIN' && (target.role === 'SUPER_ADMIN' || req.body?.role === 'SUPER_ADMIN')) {
+      res.status(403).json({ error: 'forbidden', message: 'Only a super administrator can change this account.' });
+      return;
+    }
+    const patch: Parameters<typeof updateUser>[1] = {};
     if (req.body?.name !== undefined) patch.name = String(req.body.name);
     if (req.body?.role !== undefined) {
       const role = req.body.role as Role;
@@ -272,11 +250,7 @@ export function createAdminRouter(): Router {
         res.status(400).json({ error: 'invalid_role' });
         return;
       }
-      if (target.role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
-        res.status(403).json({ error: 'forbidden' });
-        return;
-      }
-      if (role !== 'SUPER_ADMIN' && countSuperAdmins() <= 1 && target.role === 'SUPER_ADMIN') {
+      if (role !== 'SUPER_ADMIN' && target.role === 'SUPER_ADMIN' && target.disabled === 0 && activeSuperAdmins() <= 1) {
         res.status(400).json({ error: 'last_super_admin' });
         return;
       }
@@ -284,7 +258,7 @@ export function createAdminRouter(): Router {
     }
     if (req.body?.disabled !== undefined) {
       const disabled = Boolean(req.body.disabled);
-      if (disabled && target.role === 'SUPER_ADMIN' && countSuperAdmins() <= 1) {
+      if (disabled && target.role === 'SUPER_ADMIN' && target.disabled === 0 && activeSuperAdmins() <= 1) {
         res.status(400).json({ error: 'last_super_admin' });
         return;
       }
@@ -309,13 +283,17 @@ export function createAdminRouter(): Router {
       patch.email = email;
     }
 
+    if (req.body?.withoutTwoFactor === true) patch.withoutTwoFactor = true;
+
     const updated = updateUser(target.id, patch);
+    // Whoever knew the old password, or may no longer come in, is out at once
+    if (patch.password !== undefined || patch.disabled || patch.withoutTwoFactor) endAccess(target.id);
     audit({ ts: Date.now(), userId: actor.id, username: actor.username, role: actor.role, ip: req.ip, userAgent: req.headers['user-agent'], action: 'user.updated', target: target.username, result: 'success', details: Object.keys(patch).join(',') });
     notifyDispatcher.notifySettingsChange(actor.username, `updated user "${target.username}"`, `Changed: ${Object.keys(patch).join(', ')}`);
     res.json({ user: updated });
   });
 
-  router.delete('/users/:id', requireAuth, checkDemoRestriction, requirePermission('users.manage'), (req: Request, res: Response) => {
+  router.delete('/users/:id', requireAuth, checkDemoRestriction, requirePermission('users.manage'), requireStepUp, (req: Request, res: Response) => {
     const actor = req.auth!.user;
     const target = getUserById(req.params.id);
     if (!target) {
@@ -326,7 +304,11 @@ export function createAdminRouter(): Router {
       res.status(400).json({ error: 'cannot_delete_self' });
       return;
     }
-    if (target.role === 'SUPER_ADMIN' && countSuperAdmins() <= 1) {
+    if (target.role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
+      res.status(403).json({ error: 'forbidden', message: 'Only a super administrator can delete this account.' });
+      return;
+    }
+    if (target.role === 'SUPER_ADMIN' && target.disabled === 0 && activeSuperAdmins() <= 1) {
       res.status(400).json({ error: 'last_super_admin' });
       return;
     }
@@ -431,7 +413,6 @@ export function createAdminRouter(): Router {
       featureMap: {
         uptime_kuma_integration: getBoolSetting('feature.uptime_kuma_integration'),
         prometheus_integration: getBoolSetting('feature.prometheus_integration'),
-        ai_assistant: getBoolSetting('feature.ai_assistant'),
       },
     });
   });
@@ -439,7 +420,7 @@ export function createAdminRouter(): Router {
   router.post('/integrations', requireAuth, checkDemoRestriction, requirePermission('integrations.manage'), (req: Request, res: Response) => {
     const user = req.auth!.user;
     const kind = String(req.body?.kind ?? '') as IntegrationKind;
-    if (!(kind in INTEGRATION_SECRET_FIELDS)) {
+    if (!Object.hasOwn(INTEGRATION_SECRET_FIELDS, kind)) {
       res.status(400).json({ error: 'invalid_kind' });
       return;
     }
@@ -462,13 +443,22 @@ export function createAdminRouter(): Router {
       res.status(404).json({ error: 'integration not found' });
       return;
     }
-    const integration = updateIntegration(req.params.id, {
+    if (req.body?.kind !== undefined && !Object.hasOwn(INTEGRATION_SECRET_FIELDS, String(req.body.kind))) {
+      res.status(400).json({ error: 'invalid_kind' });
+      return;
+    }
+    const patch: Partial<IntegrationInput> = {
       name: req.body?.name !== undefined ? String(req.body.name) : undefined,
       kind: req.body?.kind !== undefined ? (String(req.body.kind) as IntegrationKind) : undefined,
       enabled: req.body?.enabled !== undefined ? Boolean(req.body.enabled) : undefined,
       config: req.body?.config !== undefined && typeof req.body.config === 'object' ? req.body.config : undefined,
       secrets: req.body?.secrets !== undefined && typeof req.body.secrets === 'object' ? req.body.secrets : undefined,
-    });
+    };
+    if (secretsToReenter(req.params.id, patch).length > 0) {
+      res.status(400).json({ error: 'secret_needed', message: 'The address has changed. Enter the token for it again, or remove it.' });
+      return;
+    }
+    const integration = updateIntegration(req.params.id, patch);
     audit({ ts: Date.now(), userId: user.id, username: user.username, role: user.role, ip: req.ip, userAgent: req.headers['user-agent'], action: 'integration.updated', target: integration?.name ?? req.params.id, result: 'success' });
     notifyDispatcher.notifyConfigChange(user.username, `integration "${integration?.name ?? req.params.id}"`, `Updated`);
     res.json({ integration });
@@ -539,13 +529,7 @@ export function createAdminRouter(): Router {
 
   router.post('/unlock', requireAuth, checkDemoRestriction, requireRole('SUPER_ADMIN'), (req: Request, res: Response) => {
     const user = req.auth!.user;
-    const row = getUserById(user.id)!;
-    const password = String(req.body?.password ?? '');
-    if (!verifyPassword(password, row.password_salt, row.password_hash)) {
-      audit({ ts: Date.now(), userId: user.id, username: user.username, role: user.role, ip: req.ip, userAgent: req.headers['user-agent'], action: 'emergency_lock.unlock_failed', result: 'failure' });
-      res.status(400).json({ error: 'current_password_incorrect' });
-      return;
-    }
+    if (!confirmed(req, res)) return;
     setSetting('security.emergencyLock', 'false');
     audit({ ts: Date.now(), userId: user.id, username: user.username, role: user.role, ip: req.ip, userAgent: req.headers['user-agent'], action: 'emergency_lock.disabled', result: 'success' });
     res.json({ ok: true });
@@ -580,7 +564,7 @@ export function createAdminRouter(): Router {
     const db = getDb();
     const rows = db.prepare('SELECT * FROM agents ORDER BY created_at DESC').all() as Array<Record<string, unknown>>;
     // The key hash stays server-side: nothing in the UI needs it.
-    res.json({ agents: rows.map(({ api_key_hash: _hash, ...r }) => ({ ...r, stream: agentStreams.status(String(r.id)), operator: operatorInfo(String(r.id)) })) });
+    res.json({ agents: rows.map(({ api_key_hash: _hash, ...r }) => ({ ...r, stream: agentStreams.status(String(r.id)), operator: operatorInfo(String(r.id)), claims: refusedPlaces.get(String(r.id)) ?? null })) });
   });
 
   // Agent PKI facts for the enrollment UI (the CA fingerprint lets an
@@ -759,9 +743,4 @@ export function createAdminRouter(): Router {
   });
 
   return router;
-}
-
-function countSuperAdmins(): number {
-  const row = getDb().prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'SUPER_ADMIN'").get() as { c: number };
-  return row.c;
 }

@@ -206,7 +206,7 @@ export function Segmented<T extends string>({
           value={o.value}
           title={o.title}
           className={cn(
-            'inline-flex items-center justify-center gap-1.5 rounded-md font-medium text-text-muted transition-colors',
+            'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap text-text-muted transition-colors',
             'hover:text-text-primary data-[state=on]:bg-surface-active data-[state=on]:text-text-primary',
             size === 'xs' ? 'h-6 px-2 text-[11px]' : 'h-7 px-2.5 text-xs',
           )}

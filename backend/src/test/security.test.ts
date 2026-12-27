@@ -129,6 +129,14 @@ async function login(username: string, password: string): Promise<Jar> {
   return jar;
 }
 
+/** Signed in, and just confirmed once more that it is them. */
+async function proven(username: string, password: string): Promise<Jar> {
+  const jar = await login(username, password);
+  const r = await req('POST', '/api/auth/step-up', { jar, headers: csrf(jar), body: { password } });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  return jar;
+}
+
 async function totpCode(secret: string): Promise<string> {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
   let bits = '';
@@ -190,6 +198,42 @@ describe('bootstrap & auth', () => {
     assert.equal(me.json.user.username, 'admin');
   });
 
+  it('takes passwords hashed by earlier versions and hashes them anew', async () => {
+    const { id } = getDb().prepare("SELECT id FROM users WHERE username = 'admin'").get() as { id: string };
+    const salt = 'ab'.repeat(16);
+    const old = crypto.scryptSync(ADMIN_PASSWORD, salt, 64, { N: 2 ** 14, r: 8, p: 1 }).toString('hex');
+    getDb().prepare('UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?').run(old, salt, id);
+    const hash = () => (getDb().prepare('SELECT password_hash FROM users WHERE id = ?').get(id) as { password_hash: string }).password_hash;
+
+    assert.equal((await req('POST', '/api/auth/login', { body: { username: 'admin', password: 'wrong-pass-1' } })).status, 401);
+    assert.equal(hash(), old);
+    assert.equal((await req('POST', '/api/auth/login', { body: { username: 'admin', password: ADMIN_PASSWORD } })).status, 200);
+    assert.match(hash(), /^scrypt:32768:8:3:[0-9a-f]{128}$/);
+    assert.equal((await req('POST', '/api/auth/login', { body: { username: 'admin', password: ADMIN_PASSWORD } })).status, 200);
+  });
+
+  it('counts tries that arrive at the same moment', async () => {
+    setSetting('security.maxLoginAttempts', '3');
+    const from = Date.now();
+    const all = await Promise.all(Array.from({ length: 12 }, (_, i) => req('POST', '/api/auth/login', { body: { username: 'admin', password: `wrong-pass-${i}` } })));
+    assert.equal(all.filter((r) => r.status === 401).length + all.filter((r) => r.status === 429).length, 12);
+    const checked = getDb().prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'login.failed' AND ts >= ?").get(from) as { n: number };
+    assert.ok(checked.n <= 3, `${checked.n} passwords were checked`);
+    const { clear } = await import('../security/rateLimit');
+    clear('lock:127.0.0.1:admin');
+    setSetting('security.maxLoginAttempts', '5');
+  });
+
+  it('goes on answering while passwords are checked, and turns down a flood', async () => {
+    const flood = Array.from({ length: 60 }, (_, i) => req('POST', '/api/auth/login', { body: { username: `nobody-${i}`, password: 'whatever-it-is' } }));
+    const from = Date.now();
+    assert.equal((await req('GET', '/api/auth/options')).status, 200);
+    assert.ok(Date.now() - from < 1_000, `took ${Date.now() - from} ms`);
+    const statuses = (await Promise.all(flood)).map((r) => r.status);
+    assert.ok(statuses.includes(503) && statuses.includes(401));
+    assert.ok(statuses.every((s) => s === 401 || s === 503), statuses.join());
+  });
+
   it('locks the account after repeated failures', async () => {
     setSetting('security.maxLoginAttempts', '3');
     setSetting('security.lockoutMinutes', '1');
@@ -213,6 +257,11 @@ describe('bootstrap & auth', () => {
 });
 
 describe('2FA', () => {
+  after(async () => {
+    const { disableTwoFactor, getUserByUsername } = await import('../security/users');
+    disableTwoFactor(getUserByUsername('admin')!.id);
+  });
+
   it('enables, verifies, and requires a code on login', async () => {
     const jar = await login('admin', ADMIN_PASSWORD);
     await req('PUT', '/api/admin/settings', {
@@ -275,7 +324,7 @@ describe('RBAC', () => {
   let viewer: Jar;
 
   before(async () => {
-    admin = await login('admin', ADMIN_PASSWORD);
+    admin = await proven('admin', ADMIN_PASSWORD);
     const created = await req('POST', '/api/admin/users', {
       jar: admin,
       headers: csrf(admin),
@@ -336,7 +385,7 @@ describe('RBAC', () => {
 
 describe('read-only mode', () => {
   it('blocks mutations while keeping auth endpoints working', async () => {
-    const admin = await login('admin', ADMIN_PASSWORD);
+    const admin = await proven('admin', ADMIN_PASSWORD);
     const on = await req('PUT', '/api/admin/settings', {
       jar: admin,
       headers: csrf(admin),
@@ -377,7 +426,7 @@ describe('read-only / safe-mode escape hatch', () => {
   let admin: Jar;
 
   before(async () => {
-    admin = await login('admin', ADMIN_PASSWORD);
+    admin = await proven('admin', ADMIN_PASSWORD);
   });
 
   it('read-only mode cannot be switched off without the CSRF token', async () => {
@@ -413,7 +462,7 @@ describe('read-only / safe-mode escape hatch', () => {
 
 describe('emergency lock', () => {
   it('revokes other sessions and blocks everything until SUPER_ADMIN unlocks', async () => {
-    const admin = await login('admin', ADMIN_PASSWORD);
+    const admin = await proven('admin', ADMIN_PASSWORD);
     const viewerJar = await login('viewer1', 'ViewerK9pX!42');
 
     const lock = await req('POST', '/api/admin/lock', { jar: admin, headers: csrf(admin) });
@@ -439,14 +488,14 @@ describe('emergency lock', () => {
 
 describe('CSRF & hardening headers', () => {
   it('rejects mutations without the CSRF token', async () => {
-    const admin = await login('admin', ADMIN_PASSWORD);
+    const admin = await proven('admin', ADMIN_PASSWORD);
     const r = await req('PUT', '/api/admin/settings', { jar: admin, body: { settings: {} } });
     assert.equal(r.status, 403);
     assert.equal(r.json.error, 'csrf');
   });
 
   it('rejects a mismatched CSRF token', async () => {
-    const admin = await login('admin', ADMIN_PASSWORD);
+    const admin = await proven('admin', ADMIN_PASSWORD);
     const r = await req('PUT', '/api/admin/settings', { jar: admin, headers: { 'x-csrf-token': 'a'.repeat(32) }, body: { settings: {} } });
     assert.equal(r.status, 403);
   });
@@ -461,7 +510,7 @@ describe('feature flags', () => {
   let admin: Jar;
 
   before(async () => {
-    admin = await login('admin', ADMIN_PASSWORD);
+    admin = await proven('admin', ADMIN_PASSWORD);
   });
 
   it('denies /api/network when infrastructure_map is disabled', async () => {
@@ -492,7 +541,7 @@ describe('guest access', () => {
   let admin: Jar;
 
   before(async () => {
-    admin = await login('admin', ADMIN_PASSWORD);
+    admin = await proven('admin', ADMIN_PASSWORD);
   });
 
   it('rejects unauthenticated data by default', async () => {
@@ -531,7 +580,7 @@ describe('users CRUD', () => {
   let admin: Jar;
 
   before(async () => {
-    admin = await login('admin', ADMIN_PASSWORD);
+    admin = await proven('admin', ADMIN_PASSWORD);
   });
 
   it('creates, updates and deletes a user', async () => {
@@ -656,7 +705,7 @@ describe('snapshots, backups & audit', () => {
   let admin: Jar;
 
   before(async () => {
-    admin = await login('admin', ADMIN_PASSWORD);
+    admin = await proven('admin', ADMIN_PASSWORD);
   });
 
   it('creates and lists config snapshots', async () => {
@@ -725,7 +774,7 @@ describe('integrations', () => {
   let admin: Jar;
 
   before(async () => {
-    admin = await login('admin', ADMIN_PASSWORD);
+    admin = await proven('admin', ADMIN_PASSWORD);
   });
 
   it('creates an integration without leaking secrets', async () => {
@@ -797,9 +846,6 @@ describe('recovery & 2FA methods', () => {
     const status = await req('GET', '/api/auth/recovery/status', { jar });
     assert.equal(status.json.questionsConfigured, true);
 
-    const options = await req('GET', '/api/auth/recovery/options?username=admin');
-    assert.ok(options.json.methods.includes('questions'), JSON.stringify(options.json));
-
     const started = await req('POST', '/api/auth/recovery/start', { body: { username: 'admin' } });
     assert.equal(started.status, 200);
     assert.ok(started.json.recoveryToken, 'token issued');
@@ -840,69 +886,54 @@ describe('recovery & 2FA methods', () => {
     assert.equal(newLogin.json.user.twoFactorEnabled, false);
   });
 
-  it('offers a security-question challenge as a 2FA method', async () => {
+  it('asks for the authenticator app also after a recovery', async () => {
     const jar = await login('admin', NEW_PASSWORD_REF);
-    const setup = await req('POST', '/api/auth/security-questions/setup', {
-      jar,
-      headers: csrf(jar),
-      body: {
-        password: NEW_PASSWORD_REF,
-        questions: [
-          { question: 'Mother maiden name?', answer: 'Santos' },
-          { question: 'First school?', answer: 'Rizal' },
-          { question: 'Favorite food?', answer: 'Adobo' },
-        ],
-      },
-    });
-    assert.equal(setup.status, 200);
+    const questions = [
+      { question: 'Mother maiden name?', answer: 'Santos' },
+      { question: 'First school?', answer: 'Rizal' },
+      { question: 'Favorite food?', answer: 'Adobo' },
+    ];
+    assert.equal((await req('POST', '/api/auth/security-questions/setup', { jar, headers: csrf(jar), body: { password: NEW_PASSWORD_REF, questions } })).status, 200);
+    setSetting('security.twoFactorEnabled', 'true');
+    const setup = await req('POST', '/api/auth/2fa/setup', { jar, headers: csrf(jar), body: { password: NEW_PASSWORD_REF } });
 
-    // Enable TOTP so login actually demands a 2FA step.
-    await req('PUT', '/api/admin/settings', {
-      jar,
-      headers: csrf(jar),
-      body: { settings: { 'security.twoFactorEnabled': 'true' } },
-    });
-    const setup2fa = await req('POST', '/api/auth/2fa/setup', {
-      jar,
-      headers: csrf(jar),
-      body: { password: NEW_PASSWORD_REF },
-    });
-    assert.equal(setup2fa.status, 200);
-    const verify = await req('POST', '/api/auth/2fa/verify-setup', {
-      jar,
-      headers: csrf(jar),
-      body: { code: await totpCode(setup2fa.json.secret) },
-    });
-    assert.equal(verify.status, 200);
+    // Begun is not done: until a code has come from the app, signing in stays as it was
+    const between = await req('POST', '/api/auth/login', { body: { username: 'admin', password: NEW_PASSWORD_REF } });
+    assert.equal(between.json.twoFactorRequired, undefined);
+    assert.equal(between.json.user.twoFactorEnabled, false);
+    assert.equal((await req('POST', '/api/auth/2fa/verify-setup', { jar, headers: csrf(jar), body: { code: await totpCode(setup.json.secret) } })).status, 200);
+    const stored = getDb().prepare("SELECT totp_secret FROM users WHERE username = 'admin'").get() as { totp_secret: string };
+    assert.ok(!stored.totp_secret.includes(setup.json.secret), 'the secret is stored encrypted');
 
-    const fresh: Jar = {};
-    const step1 = await req('POST', '/api/auth/login', { jar: fresh, body: { username: 'admin', password: NEW_PASSWORD_REF } });
-    assert.equal(step1.status, 200);
-    assert.equal(step1.json.twoFactorRequired, true);
-    assert.ok(step1.json.twoFactorMethods.includes('question'), JSON.stringify(step1.json.twoFactorMethods));
+    // An answer is something one knows, like the password, so it is no second step
+    const step1 = await req('POST', '/api/auth/login', { body: { username: 'admin', password: NEW_PASSWORD_REF } });
+    assert.deepEqual(step1.json.twoFactorMethods, ['totp']);
+    const answered = await req('POST', '/api/auth/login', { body: { twoFactorToken: step1.json.twoFactorToken, twoFactorMethod: 'question', twoFactorCode: 'Santos' } });
+    assert.equal(answered.status, 401);
 
-    const challenge = await req('POST', '/api/auth/2fa/question', {
-      body: { twoFactorToken: step1.json.twoFactorToken },
-    });
-    assert.equal(challenge.status, 200);
-    assert.ok(challenge.json.question);
+    const started = await req('POST', '/api/auth/recovery/start', { body: { username: 'admin' } });
+    const passed = await req('POST', '/api/auth/recovery/questions', { body: { recoveryToken: started.json.recoveryToken, answers: [' SANTOS ', 'rizal', 'adobo'] } });
+    assert.equal(passed.json.twoFactorRequired, true);
+    const { resetToken } = passed.json;
+    const reset = (code?: string) => req('POST', '/api/auth/recovery/reset', { body: { resetToken, newPassword: 'Another#2026Zz', code } });
+    assert.equal((await reset()).json.error, 'two_factor_required');
+    assert.equal((await reset('000000')).json.error, 'invalid_2fa');
+    assert.equal((await reset(setup.json.recoveryCodes[0])).status, 200);
+    const after = await req('POST', '/api/auth/login', { body: { username: 'admin', password: 'Another#2026Zz' } });
+    assert.equal(after.json.twoFactorRequired, true, 'the app is still asked for');
 
-    const answerMap: Record<string, string> = {
-      'Mother maiden name?': 'Santos',
-      'First school?': 'Rizal',
-      'Favorite food?': 'Adobo',
-    };
-    const step2 = await req('POST', '/api/auth/login', {
-      jar: fresh,
-      body: {
-        username: 'admin',
-        password: NEW_PASSWORD_REF,
-        twoFactorToken: step1.json.twoFactorToken,
-        twoFactorMethod: 'question',
-        twoFactorCode: answerMap[challenge.json.question] ?? 'nope',
-      },
-    });
-    assert.equal(step2.status, 200, JSON.stringify(step2.json));
+    // A code works once
+    const code = await totpCode(setup.json.secret);
+    const right = { twoFactorToken: after.json.twoFactorToken, twoFactorCode: code };
+    const inside = await req('POST', '/api/auth/login', { body: right });
+    assert.equal(inside.status, 200, JSON.stringify(inside.json));
+    const again = await req('POST', '/api/auth/login', { body: { username: 'admin', password: 'Another#2026Zz' } });
+    assert.equal((await req('POST', '/api/auth/login', { body: { ...right, twoFactorToken: again.json.twoFactorToken } })).status, 401);
+
+    const { disableTwoFactor, updateUser, getUserByUsername } = await import('../security/users');
+    const { id } = getUserByUsername('admin')!;
+    disableTwoFactor(id);
+    updateUser(id, { password: NEW_PASSWORD_REF });
   });
 
   it('keeps email OTP unavailable until SMTP is configured', async () => {
@@ -919,16 +950,15 @@ describe('recovery & 2FA methods', () => {
     assert.equal(status.json.smtpConfigured, false);
     assert.ok(status.json.email.includes('***@'));
 
-    // Global 2FA switch on → challenge offered, but email must be absent.
-    await req('PUT', '/api/admin/settings', {
-      jar,
-      headers: csrf(jar),
-      body: { settings: { 'security.twoFactorEnabled': 'true' } },
-    });
+    // With an app, there is a second step, but email must be absent.
+    setSetting('security.twoFactorEnabled', 'true');
+    const users = await import('../security/users');
+    const { id } = users.getUserByUsername('admin')!;
+    assert.ok(users.enableTwoFactor(id, await totpCode(users.setupTwoFactor(id).secret)));
     const fresh: Jar = {};
     const step1 = await req('POST', '/api/auth/login', { jar: fresh, body: { username: 'admin', password: NEW_PASSWORD_REF } });
     assert.equal(step1.status, 200);
-    assert.ok(!(step1.json.twoFactorMethods ?? []).includes('email'), JSON.stringify(step1.json.twoFactorMethods));
+    assert.deepEqual(step1.json.twoFactorMethods, ['totp']);
 
     // The email challenge cannot be requested without SMTP.
     const send = await req('POST', '/api/auth/2fa/email/send', {
@@ -937,9 +967,10 @@ describe('recovery & 2FA methods', () => {
     assert.equal(send.status, 403);
     assert.equal(send.json.error, 'method_unavailable');
 
-    // Recovery options likewise exclude email without SMTP.
-    const options = await req('GET', '/api/auth/recovery/options?username=admin');
-    assert.ok(!options.json.methods.includes('email'), JSON.stringify(options.json));
+    // Recovery likewise leaves email out without SMTP.
+    const started = await req('POST', '/api/auth/recovery/start', { body: { username: 'admin' } });
+    assert.ok(!started.json.methods.includes('email'), JSON.stringify(started.json));
+    users.disableTwoFactor(id);
   });
 });
 

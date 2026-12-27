@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom';
 import { ApiError } from '@/api/client';
 import { endpoints } from '@/api/endpoints';
 import { Evidence } from '@/components/alerts/Evidence';
+import { Insight } from '@/components/alerts/Insight';
 import { MuteDialog } from '@/components/alerts/MuteDialog';
 import { FIELD_AREA, Problem, SeverityIcon } from '@/components/alerts/parts';
 import { TOOLBAR_BUTTON } from '@/components/mission/CustomWindow';
@@ -119,6 +120,7 @@ function Incident({ incident: i }: { incident: IncidentDetail }) {
               ))}
             </Panel>
           )}
+          <Insight incident={i.id} version={`${i.status}:${i.alertCount}`} now={minute} />
           <Evidence incident={i} now={minute} />
           <Panel id="incident-alerts" title="Alerts" meta={resolved ? String(i.alertCount) : `${i.firingCount} of ${i.alertCount} still on`} flush>
             <ul className="divide-y divide-surface-border/70">

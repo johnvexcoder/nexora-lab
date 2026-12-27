@@ -6,6 +6,7 @@ import { Problem, QuietNote, ROW_BUTTON, Switch } from '@/components/alerts/part
 import { TOOLBAR_BUTTON } from '@/components/mission/CustomWindow';
 import { PageHeader, Panel } from '@/components/mission/Panel';
 import { OperationList } from '@/components/operate/OperationList';
+import { SuggestionCard } from '@/components/copilot/SuggestionCard';
 import { MoreButton, StatusIcon } from '@/components/operate/parts';
 import { RunDialog } from '@/components/operate/RunDialog';
 import { RunList } from '@/components/operate/RunList';
@@ -14,6 +15,7 @@ import { ConfirmModal } from '@/components/ui/Modal';
 import { ErrorState } from '@/components/ui/StateViews';
 import { Skeleton } from '@/components/ui/Status';
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Tooltip } from '@/components/ui/primitives';
+import { useSuggestions } from '@/hooks/useCopilot';
 import { useClock } from '@/hooks/useClock';
 import { useOperateAction, useOperations, useRunbooks, useRuns } from '@/hooks/useOperate';
 import { formatMoment } from '@/lib/alerts';
@@ -26,6 +28,7 @@ const TABS = [
   { id: 'runbooks', label: 'Runbooks' },
   { id: 'runs', label: 'Runs' },
   { id: 'actions', label: 'Actions' },
+  { id: 'suggestions', label: 'Suggestions' },
 ] as const;
 
 export default function RunbooksPage() {
@@ -34,6 +37,7 @@ export default function RunbooksPage() {
   const tab = TABS.find((t) => t.id === params.get('tab'))?.id ?? 'runbooks';
   const running = useRuns({}, 20).data?.pages[0].rows.filter((r) => r.endedAt === null) ?? [];
   const waiting = running.filter((r) => r.status === 'approval').length;
+  const suggested = useSuggestions().data?.suggestions.filter((s) => s.status === 'open').length ?? 0;
 
   return (
     <div className="mx-auto flex w-full max-w-[1100px] flex-col gap-4">
@@ -64,12 +68,14 @@ export default function RunbooksPage() {
             )}
           >
             {t.label}
+            {t.id === 'suggestions' && suggested > 0 && <span className="tabular ml-1.5 h-[18px] min-w-[18px] rounded-md bg-accent/15 px-1 text-center text-[10px] leading-[18px] font-semibold text-accent">{suggested}</span>}
           </Link>
         ))}
       </nav>
       {tab === 'runbooks' && <BooksTab />}
       {tab === 'runs' && <RunsTab />}
       {tab === 'actions' && <ActionsTab />}
+      {tab === 'suggestions' && <SuggestionsTab />}
     </div>
   );
 }
@@ -222,5 +228,46 @@ function ActionsTab() {
       )}
       <MoreButton query={query} />
     </Panel>
+  );
+}
+
+function SuggestionsTab() {
+  const { data, isError, isFetching, refetch } = useSuggestions();
+  const now = useClock(30_000).getTime();
+  if (isError && !data) return <ErrorState title="Unable to load the suggestions" onRetry={() => void refetch()} retrying={isFetching} />;
+  if (!data) return <Skeleton className="h-40" />;
+  const open = data.suggestions.filter((s) => s.status === 'open');
+  const past = data.suggestions.filter((s) => s.status !== 'open');
+  return (
+    <div className="flex flex-col gap-4">
+      {open.length === 0 ? (
+        <Panel title="Suggestions">
+          <QuietNote>Nothing to decide. When the copilot or an AI agent suggests an action, it waits here until somebody approves it.</QuietNote>
+        </Panel>
+      ) : (
+        <div className="grid items-start gap-3 lg:grid-cols-2">
+          {open.map((s) => (
+            <SuggestionCard key={s.id} suggestion={s} full />
+          ))}
+        </div>
+      )}
+      {past.length > 0 && (
+        <Panel title="Decided" flush>
+          <ul className="divide-y divide-surface-border/70">
+            {past.map((s) => (
+              <li key={s.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-2.5">
+                <p className="min-w-0 text-[13px] wrap-anywhere text-text-primary">
+                  {s.label}
+                  {s.hostName && <span className="text-text-muted"> on {s.hostName}</span>}
+                </p>
+                <p className="text-xs text-text-muted">
+                  {s.status === 'approved' ? `approved by ${s.decidedBy}` : s.status === 'dismissed' ? `dismissed by ${s.decidedBy}` : 'nobody decided in time'}, {formatMoment(s.decidedAt ?? s.createdAt, now)}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+    </div>
   );
 }

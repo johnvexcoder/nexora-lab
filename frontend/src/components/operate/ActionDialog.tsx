@@ -12,6 +12,7 @@ import { useClock } from '@/hooks/useClock';
 import { formatMoment, formatSpan } from '@/lib/alerts';
 import { OPERATION_STATUS } from '@/lib/operate';
 import { cn } from '@/lib/utils';
+import { useCopilotStore } from '@/store/copilot';
 import { useOperateStore } from '@/store/operate';
 import type { ActionRequest, Danger } from '@/types/operate';
 import { Effects, Obstacle, Output, StatusIcon } from './parts';
@@ -21,11 +22,12 @@ export function ActionDialog() {
   const asking = useOperateStore((s) => s.asking);
   const watching = useOperateStore((s) => s.watching);
   const following = useOperateStore((s) => s.following);
+  const beside = useCopilotStore((s) => s.open);
   return (
     <>
       {asking && <Confirm key={JSON.stringify(asking)} request={asking} />}
       {watching && <Watch key={watching} id={watching} />}
-      <div className="pointer-events-none fixed right-4 bottom-20 left-4 z-40 flex flex-col gap-2 sm:left-auto sm:w-[340px] lg:right-6 lg:bottom-6">
+      <div className={cn('pointer-events-none fixed right-4 bottom-20 left-4 z-40 flex flex-col gap-2 sm:left-auto sm:w-[340px] lg:bottom-6', beside ? 'max-md:top-14 max-md:bottom-auto md:right-[444px]' : 'lg:right-6')}>
         <AnimatePresence>
           {following.map((id) => (
             <Follow key={id} id={id} />

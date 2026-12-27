@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { motion } from 'motion/react';
-import { ArrowLeft, CheckCircle2, KeyRound, Loader2, Mail, MessageCircleQuestion, ShieldCheck, User } from 'lucide-react';
+import { ArrowLeft, KeyRound, Loader2, Mail, MessageCircleQuestion, ShieldCheck, User } from 'lucide-react';
 import { endpoints } from '@/api/endpoints';
 import { ApiError } from '@/api/client';
+import { signInProblem } from '@/lib/signIn';
 import { Button } from '@/components/ui/Button';
 import { Input, Field } from '@/components/ui/forms';
 import { cn } from '@/lib/utils';
@@ -12,22 +13,7 @@ type Step =
   | { name: 'method'; token: string; methods: string[]; questions: string[]; emailMasked: string | null }
   | { name: 'questions'; token: string; methods: string[]; questions: string[]; emailMasked: string | null }
   | { name: 'email'; token: string; methods: string[]; questions: string[]; emailMasked: string | null }
-  | { name: 'newpassword'; resetToken: string }
-  | { name: 'done' };
-
-const MESSAGES: Record<string, string> = {
-  too_many_attempts: 'Too many recovery attempts — try again later.',
-  too_many_requests: 'Too many requests — try again later.',
-  challenge_expired: 'That session expired. Please start again.',
-  invalid_answers: 'Those answers were not correct.',
-  invalid_code: 'That code was not correct.',
-  weak_password: 'That password does not meet the policy.',
-  recovery_locked: 'Recovery locked after too many attempts.',
-  smtp_not_configured: 'Email recovery is not configured on this server.',
-  email_send_failed: 'Could not send the recovery email.',
-  method_unavailable: 'That recovery method is not available.',
-  server_unreachable: 'Cannot reach the server. Make sure the backend is running.',
-};
+  | { name: 'newpassword'; resetToken: string; twoFactor: boolean };
 
 export function RecoveryFlow({
   initialUsername,
@@ -53,7 +39,7 @@ export function RecoveryFlow({
     try {
       const res = await endpoints.auth.recoveryStart({ username: username.trim() });
       if (!res.recoveryToken || res.methods.length === 0) {
-        setError('This account has no recovery method configured. Contact an administrator to regain access.');
+        setError('This account has no way to recover it. An administrator can give it a new password.');
         return;
       }
       setStep({
@@ -81,7 +67,7 @@ export function RecoveryFlow({
     setBusy(true);
     try {
       const res = await endpoints.auth.recoveryQuestions({ recoveryToken: s.token, answers });
-      setStep({ name: 'newpassword', resetToken: res.resetToken });
+      setStep({ name: 'newpassword', resetToken: res.resetToken, twoFactor: res.twoFactorRequired });
     } catch (err) {
       setError(human(err));
       setStep({ name: 'method', token: s.token, methods: s.methods, questions: s.questions, emailMasked: s.emailMasked });
@@ -96,8 +82,8 @@ export function RecoveryFlow({
     setError(null);
     setBusy(true);
     try {
-      const res = await endpoints.auth.recoveryEmail({ recoveryToken: s.token });
-      setError(`Code sent — it expires in 10 minutes. Resend in ${res.resentAfterSec}s.`);
+      await endpoints.auth.recoveryEmail({ recoveryToken: s.token });
+      setError('Code sent. It works for 10 minutes.');
     } catch (err) {
       setError(human(err));
     } finally {
@@ -112,7 +98,8 @@ export function RecoveryFlow({
     setBusy(true);
     try {
       const res = await endpoints.auth.recoveryEmailVerify({ recoveryToken: s.token, code });
-      setStep({ name: 'newpassword', resetToken: res.resetToken });
+      setCode('');
+      setStep({ name: 'newpassword', resetToken: res.resetToken, twoFactor: res.twoFactorRequired });
     } catch (err) {
       setError(human(err));
       setStep({ name: 'method', token: s.token, methods: s.methods, questions: s.questions, emailMasked: s.emailMasked });
@@ -125,18 +112,13 @@ export function RecoveryFlow({
     const s = step;
     if (s.name !== 'newpassword') return;
     if (pw.next !== pw.confirm) {
-      setError('New passwords do not match.');
-      return;
-    }
-    if (pw.next.length < 8) {
-      setError('Use at least 8 characters.');
+      setError('The new passwords are not the same.');
       return;
     }
     setError(null);
     setBusy(true);
     try {
-      await endpoints.auth.recoveryReset({ resetToken: s.resetToken, newPassword: pw.next });
-      setStep({ name: 'done' });
+      await endpoints.auth.recoveryReset({ resetToken: s.resetToken, newPassword: pw.next, code: s.twoFactor ? code.trim() : undefined });
       onRecovered(username.trim());
     } catch (err) {
       setError(human(err));
@@ -164,7 +146,7 @@ export function RecoveryFlow({
 
       <div className="flex items-center gap-2 rounded-xl border border-info/20 bg-info/10 px-4 py-3 text-sm text-info">
         <ShieldCheck className="h-4 w-4 shrink-0" />
-        <span>Account recovery — regain access without your password</span>
+        <span>Set a new password without the old one</span>
       </div>
 
       {step.name === 'username' && (
@@ -184,7 +166,7 @@ export function RecoveryFlow({
             </div>
           </Field>
           <p className="text-xs text-text-muted">
-            We'll show the recovery options this account has configured — security questions work even offline, email needs SMTP.
+            Nexora shows the ways this account has set up: security questions, or a code by email.
           </p>
         </div>
       )}
@@ -196,7 +178,7 @@ export function RecoveryFlow({
             <MethodCard
               icon={<MessageCircleQuestion className="h-4 w-4" />}
               title="Answer security questions"
-              description="Works without an internet connection — purely local."
+              description="Works without email."
               onClick={() => pickMethod('questions')}
             />
           )}
@@ -240,7 +222,7 @@ export function RecoveryFlow({
               />
             </Field>
           ))}
-          <p className="text-xs text-text-muted">Your answers must match exactly what you set up.</p>
+          <p className="text-xs text-text-muted">Upper and lower case do not matter.</p>
         </div>
       )}
 
@@ -297,22 +279,12 @@ export function RecoveryFlow({
               autoComplete="new-password"
             />
           </Field>
-          <p className="text-xs text-text-muted">
-            Resetting revokes all sessions and disables 2FA on this account.
-          </p>
-        </div>
-      )}
-
-      {step.name === 'done' && (
-        <div className="flex flex-col items-center gap-3 rounded-xl border border-accent/25 bg-accent/10 px-4 py-6 text-center">
-          <CheckCircle2 className="h-8 w-8 text-accent" />
-          <div className="text-sm font-semibold text-text-primary">Password reset complete</div>
-          <p className="text-xs text-text-muted">
-            Sign in with your new password. All other sessions were ended.
-          </p>
-          <Button size="sm" onClick={onExit}>
-            Back to sign in
-          </Button>
+          {step.twoFactor && (
+            <Field label="Code from your authenticator app" hint="Or one of your recovery codes. Without either, an administrator can turn the second step off.">
+              <Input className="font-mono tracking-[0.2em]" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} />
+            </Field>
+          )}
+          <p className="text-xs text-text-muted">You will be signed out everywhere.</p>
         </div>
       )}
 
@@ -347,7 +319,7 @@ export function RecoveryFlow({
         </Button>
       )}
       {step.name === 'newpassword' && (
-        <Button type="button" size="lg" onClick={() => void resetPassword()} disabled={busy || !pw.next || !pw.confirm} className="w-full">
+        <Button type="button" size="lg" onClick={() => void resetPassword()} disabled={busy || !pw.next || !pw.confirm || (step.twoFactor && code.trim().length < 6)} className="w-full">
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null} Reset password
         </Button>
       )}
@@ -383,7 +355,4 @@ function MethodCard({
   );
 }
 
-function human(err: unknown): string {
-  const code = err instanceof ApiError ? err.message : 'server_unreachable';
-  return MESSAGES[code] ?? code;
-}
+const human = (err: unknown): string => (err instanceof ApiError && err.message === 'weak_password' ? (err.detail ?? 'Choose a longer or stronger password.') : signInProblem(err));

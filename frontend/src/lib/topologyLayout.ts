@@ -252,17 +252,26 @@ export function computeTopologyLayout(
     const padX = clamp(w * 0.05, 45, 75);
     const padY = 32;
     const minY = padY + nodeHeight / 2;
-    const maxY = h - padY - nodeHeight / 2;
 
     const rowGap = 12;
     const laneGap = 18;
-    const maxRows = Math.max(1, Math.floor((maxY - minY + rowGap) / (nodeHeight + rowGap)));
-    const laneCountByDepth = new Map<number, number>();
-    for (const depth of sortedDepths) {
-      laneCountByDepth.set(depth, Math.max(1, Math.ceil((levels.get(depth)?.length ?? 0) / maxRows)));
-    }
+    const lanesOf = (depth: number, rows: number) => Math.max(1, Math.ceil((levels.get(depth)?.length ?? 0) / rows));
+    const widthWith = (rows: number) => {
+      const lanes = sortedDepths.reduce((sum, depth) => sum + lanesOf(depth, rows), 0);
+      return padX * 2 + lanes * nodeWidth + Math.max(0, lanes - 1) * laneGap;
+    };
+    const heightWith = (rows: number) => 2 * padY + rows * (nodeHeight + rowGap) - rowGap;
+
+    // What doesn't fit grows in both directions, or a large fleet would become
+    // a long, thin strip that nobody can read
+    let maxRows = Math.max(1, Math.floor((h - 2 * padY + rowGap) / (nodeHeight + rowGap)));
+    while (maxRows < nodes.length && widthWith(maxRows) / w > Math.max(1, heightWith(maxRows) / h)) maxRows += 1;
+    const worldH = Math.max(h, heightWith(maxRows));
+    computedHeight = worldH;
+    const maxY = worldH - padY - nodeHeight / 2;
+    const laneCountByDepth = new Map(sortedDepths.map((depth) => [depth, lanesOf(depth, maxRows)]));
     const totalLanes = [...laneCountByDepth.values()].reduce((sum, count) => sum + count, 0);
-    const requiredWidth = padX * 2 + totalLanes * nodeWidth + Math.max(0, totalLanes - 1) * laneGap;
+    const requiredWidth = widthWith(maxRows);
     const desktopWidth = Math.max(w, requiredWidth);
     computedWidth = desktopWidth;
     const usableW = desktopWidth - padX * 2 - nodeWidth;
@@ -285,7 +294,7 @@ export function computeTopologyLayout(
           .filter((value): value is number => value !== undefined);
         const preferredCenter = parentCenters.length
           ? parentCenters.reduce((sum, value) => sum + value, 0) / parentCenters.length
-          : h / 2;
+          : worldH / 2;
         const startY = clamp(preferredCenter - span / 2, minY, maxY - span);
 
         laneNodes.forEach((node, rowIndex) => {

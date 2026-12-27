@@ -1,8 +1,10 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Eye,
   EyeOff,
+  Fingerprint,
   KeyRound,
   Laptop,
   LifeBuoy,
@@ -11,15 +13,25 @@ import {
   MonitorSmartphone,
   ShieldCheck,
   ShieldOff,
+  Unplug,
 } from 'lucide-react';
 import { endpoints } from '@/api/endpoints';
 import { useAuthStore } from '@/store/auth';
-import { Section, Row, SaveBar, useSave, humanError } from './shared';
+import { Section, Row, SaveBar, useSave, inWords } from './shared';
 import { Input, Field } from '@/components/ui/forms';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
+import { DevicePanel } from './DevicePanel';
+import { useProven } from '@/hooks/useProven';
 import { relativeTime } from '@/lib/utils';
+
+/** How connecting the account ended, from the address the provider's page leads back to. */
+const LINKED: Record<string, { good: boolean; text: string } | undefined> = {
+  linked: { good: true, text: 'Connected. From now on you can sign in with it.' },
+  elsewhere: { good: false, text: 'That account at the provider belongs to another account in Nexora already.' },
+  denied: { good: false, text: 'Not connected: the provider refused, or you cancelled.' },
+};
 
 export function AccountPanel() {
   const me = useAuthStore((s) => s.user);
@@ -31,6 +43,9 @@ export function AccountPanel() {
   const twoFaSave = useSave();
   const sessionSave = useSave();
   const recSave = useSave();
+  const ssoSave = useSave();
+  const { proven, dialog } = useProven('How you sign in is about to change');
+  const hasPassword = me?.hasPassword ?? true;
 
   /* Change password modal */
   const [pwOpen, setPwOpen] = useState(false);
@@ -67,13 +82,15 @@ export function AccountPanel() {
     queryFn: endpoints.auth.recoveryStatus,
   });
 
-  const { data: settingsData } = useQuery({
-    queryKey: ['admin', 'settings'],
-    queryFn: endpoints.admin.settings.get,
-  });
+  const { data: sso } = useQuery({ queryKey: ['auth', 'sso', 'me'], queryFn: endpoints.auth.sso.me });
+  const provider = sso?.sso?.name ?? 'your sign-in provider';
+  const [params, setParams] = useSearchParams();
+  // The provider sends people back to one address, and only there they are signed in
+  const elsewhere = Boolean(sso?.sso?.origin && sso.sso.origin !== window.location.origin);
+  const linked = LINKED[params.get('sso') ?? ''];
 
   const twoFactorEnabled = me?.twoFactorEnabled ?? false;
-  const twoFactorAllowed = settingsData?.settings?.['security.twoFactorEnabled'] === 'true';
+  const twoFactorAllowed = recovery?.twoFactorAvailable ?? false;
   const sessions = data?.sessions ?? [];
   const questionsConfigured = recovery?.questionsConfigured ?? false;
   const recoveryEmail = recovery?.email ?? null;
@@ -90,8 +107,11 @@ export function AccountPanel() {
     setPwError(null);
     setShowPw(false);
     setPw({ currentPassword: '', newPassword: '', confirm: '' });
+    setPwEverything(false);
     setPwOpen(true);
   }
+
+  const [pwEverything, setPwEverything] = useState(false);
 
   async function changePassword() {
     setPwError(null);
@@ -109,11 +129,11 @@ export function AccountPanel() {
     }
     await pwSave.run(async () => {
       try {
-        await endpoints.auth.changePassword({ currentPassword: pw.currentPassword, newPassword: pw.newPassword });
+        await proven(() => endpoints.auth.changePassword({ currentPassword: pw.currentPassword, newPassword: pw.newPassword, everything: pwEverything }));
         setPwOpen(false);
         setPw({ currentPassword: '', newPassword: '', confirm: '' });
       } catch (err) {
-        setPwError(err instanceof Error ? humanError(err.message) : 'Failed');
+        setPwError(inWords(err));
         throw err;
       }
     });
@@ -131,18 +151,18 @@ export function AccountPanel() {
 
   async function startSetup() {
     setSetupError(null);
-    if (!setupPassword) {
+    if (hasPassword && !setupPassword) {
       setSetupStep('password');
       return;
     }
     await twoFaSave.run(async () => {
       try {
-        const result = await endpoints.auth.twoFactorSetup({ password: setupPassword });
+        const result = await proven(() => endpoints.auth.twoFactorSetup(hasPassword ? { password: setupPassword } : {}));
         setSetupSecret(result.secret);
         setSetupCodes(result.recoveryCodes);
         setSetupStep('codes');
       } catch (err) {
-        setSetupError(err instanceof Error ? humanError(err.message) : 'Failed');
+        setSetupError(inWords(err));
         throw err;
       }
     });
@@ -162,7 +182,7 @@ export function AccountPanel() {
         setSetupCode('');
         setSetupPassword('');
       } catch (err) {
-        setSetupError(err instanceof Error ? humanError(err.message) : 'Failed');
+        setSetupError(inWords(err));
         throw err;
       }
     });
@@ -170,20 +190,20 @@ export function AccountPanel() {
 
   async function disableTwoFactor() {
     setSetupError(null);
-    if (!setupPassword) {
+    if (hasPassword && !setupPassword) {
       setSetupStep('password');
       return;
     }
     await twoFaSave.run(async () => {
       try {
-        await endpoints.auth.twoFactorDisable({ password: setupPassword });
+        await proven(() => endpoints.auth.twoFactorDisable(hasPassword ? { password: setupPassword } : {}));
         const session = await endpoints.auth.me();
         setSession(session);
         setTwoFaOpen(false);
         setSetupStep('idle');
         setSetupPassword('');
       } catch (err) {
-        setSetupError(err instanceof Error ? humanError(err.message) : 'Failed');
+        setSetupError(inWords(err));
         throw err;
       }
     });
@@ -212,12 +232,12 @@ export function AccountPanel() {
     }
     await recSave.run(async () => {
       try {
-        await endpoints.auth.securityQuestionsSetup({ password: recPw, questions: qDraft });
+        await proven(() => endpoints.auth.securityQuestionsSetup({ password: recPw, questions: qDraft }));
         setEditingQuestions(false);
         setRecPw('');
         invalidateRecovery();
       } catch (err) {
-        setRecError(err instanceof Error ? humanError(err.message) : 'Failed');
+        setRecError(inWords(err));
         throw err;
       }
     });
@@ -231,11 +251,11 @@ export function AccountPanel() {
     }
     await recSave.run(async () => {
       try {
-        await endpoints.auth.securityQuestionsClear({ password: recPw });
+        await proven(() => endpoints.auth.securityQuestionsClear({ password: recPw }));
         setRecPw('');
         invalidateRecovery();
       } catch (err) {
-        setRecError(err instanceof Error ? humanError(err.message) : 'Failed');
+        setRecError(inWords(err));
         throw err;
       }
     });
@@ -253,12 +273,12 @@ export function AccountPanel() {
     }
     await recSave.run(async () => {
       try {
-        await endpoints.auth.emailOtpEnable({ password: recPw, email: emailDraft });
+        await proven(() => endpoints.auth.emailOtpEnable({ password: recPw, email: emailDraft }));
         setEmailDraft('');
         setRecPw('');
         invalidateRecovery();
       } catch (err) {
-        setRecError(err instanceof Error ? humanError(err.message) : 'Failed');
+        setRecError(inWords(err));
         throw err;
       }
     });
@@ -272,13 +292,30 @@ export function AccountPanel() {
     }
     await recSave.run(async () => {
       try {
-        await endpoints.auth.emailOtpDisable({ password: recPw });
+        await proven(() => endpoints.auth.emailOtpDisable({ password: recPw }));
         setRecPw('');
         invalidateRecovery();
       } catch (err) {
-        setRecError(err instanceof Error ? humanError(err.message) : 'Failed');
+        setRecError(inWords(err));
         throw err;
       }
+    });
+  }
+
+  /* ---------- Sign-in provider ---------- */
+
+  async function connect() {
+    await ssoSave.run(async () => {
+      const { url } = await proven(endpoints.auth.sso.link);
+      window.location.assign(url);
+    });
+  }
+
+  async function disconnect() {
+    await ssoSave.run(async () => {
+      await proven(endpoints.auth.sso.unlink);
+      setParams({ tab: 'account' }, { replace: true });
+      await queryClient.invalidateQueries({ queryKey: ['auth', 'sso', 'me'] });
     });
   }
 
@@ -321,13 +358,52 @@ export function AccountPanel() {
       >
         <Row
           label="Account password"
-          description="Rotate your password. Your active sessions stay valid."
+          description={hasPassword ? 'Your other sessions end when you change it.' : `You have none, because you sign in with ${provider}. An administrator can give you one.`}
         >
-          <Button variant="outline" size="sm" onClick={openPwModal}>
-            <KeyRound className="h-3.5 w-3.5" /> Change password
-          </Button>
+          {hasPassword && (
+            <Button variant="outline" size="sm" onClick={openPwModal}>
+              <KeyRound className="h-3.5 w-3.5" /> Change password
+            </Button>
+          )}
         </Row>
       </Section>
+
+      {(sso?.sso || sso?.identity) && (
+        <Section
+          title="Single sign-on"
+          subtitle={`Sign in with ${provider}`}
+          icon={<Fingerprint className="h-4 w-4" />}
+          action={<SaveBar busy={ssoSave.busy} saved={ssoSave.saved} error={ssoSave.error} />}
+        >
+          {linked && (
+            <p role="status" className={linked.good ? 'rounded-xl border border-accent/25 bg-accent/10 px-4 py-2.5 text-xs text-accent' : 'rounded-xl border border-crit/25 bg-crit/10 px-4 py-2.5 text-xs text-crit'}>
+              {linked.text}
+            </p>
+          )}
+          <Row
+            label={sso.identity ? `Connected as ${sso.identity.label}` : 'Not connected'}
+            description={
+              sso.identity
+                ? `Since ${relativeTime(sso.identity.since)}`
+                : elsewhere
+                  ? `Open Nexora at ${sso.sso!.origin} to connect this account.`
+                  : `Connect this account, and you can sign in with ${provider} instead of your password.`
+            }
+          >
+            {sso.identity ? (
+              hasPassword && (
+                <Button variant="ghost" size="sm" onClick={() => void disconnect()} disabled={ssoSave.busy}>
+                  <Unplug className="h-3.5 w-3.5" /> Disconnect
+                </Button>
+              )
+            ) : (
+              <Button size="sm" onClick={() => void connect()} disabled={ssoSave.busy || elsewhere}>
+                <Fingerprint className="h-3.5 w-3.5" /> Connect
+              </Button>
+            )}
+          </Row>
+        </Section>
+      )}
 
       <Section
         title="Two-factor authentication"
@@ -339,10 +415,12 @@ export function AccountPanel() {
           label={twoFactorEnabled ? '2FA is enabled' : '2FA is off'}
           description={
             twoFactorEnabled
-              ? 'Sign-in requires an authenticator code.'
+              ? hasPassword
+                ? 'Signing in with your password asks for a code too.'
+                : 'Nexora asks for a code before delicate actions.'
               : twoFactorAllowed
                 ? '2FA is available on this server — set it up to protect this account.'
-                : 'Anyone with the password can sign in. Enable 2FA to require a code too.'
+                : 'It is switched off on this server.'
           }
         >
           {twoFactorEnabled ? (
@@ -360,7 +438,7 @@ export function AccountPanel() {
         </Row>
       </Section>
 
-      <Section
+      {hasPassword && <Section
         title="Recovery"
         subtitle="Ways to regain access if you lose your password"
         icon={<LifeBuoy className="h-4 w-4" />}
@@ -370,8 +448,8 @@ export function AccountPanel() {
           label="Security questions"
           description={
             questionsConfigured
-              ? 'Three personal questions are configured. Always works — no internet required.'
-              : 'Set three personal questions. Always works — no internet required.'
+              ? 'Three personal questions are set. They work without email.'
+              : 'Three personal questions stand in for a forgotten password.'
           }
         >
           {questionsConfigured ? <Badge tone="success" dot>3 configured</Badge> : <Badge tone="neutral">not set</Badge>}
@@ -391,7 +469,9 @@ export function AccountPanel() {
             <LifeBuoy className="h-3.5 w-3.5" /> Manage recovery
           </Button>
         </div>
-      </Section>
+      </Section>}
+
+      <DevicePanel />
 
       <Section
         title="Active sessions"
@@ -410,19 +490,16 @@ export function AccountPanel() {
               <div className="flex items-center gap-2">
                 <Laptop className="h-3.5 w-3.5 text-text-muted" />
                 <span className="truncate text-sm font-medium text-text-primary">
-                  {session.user_agent ? session.user_agent.slice(0, 60) : 'Unknown device'}
+                  {session.device}
                 </span>
-                {session.revoked === 0 ? <Badge tone="success">active</Badge> : <Badge tone="neutral">revoked</Badge>}
               </div>
               <div className="mt-0.5 text-xs text-text-muted">
                 {session.ip ?? 'local'} · last active {relativeTime(session.last_active_at)}
               </div>
             </div>
-            {session.revoked === 0 && (
-              <Button variant="ghost" size="sm" onClick={() => void terminateSession(session.id)}>
-                Terminate
-              </Button>
-            )}
+            <Button variant="ghost" size="sm" onClick={() => void terminateSession(session.id)}>
+              Sign out
+            </Button>
           </div>
         ))}
       </Section>
@@ -443,6 +520,8 @@ export function AccountPanel() {
           Sign out everywhere else
         </Button>
       </div>
+
+      {dialog}
 
       {/* ---------- Change password modal ---------- */}
       <Modal
@@ -503,6 +582,13 @@ export function AccountPanel() {
               className="pr-10"
             />
           </Field>
+          <label className="flex cursor-pointer items-start gap-2.5 text-xs text-text-secondary">
+            <input type="checkbox" checked={pwEverything} onChange={(e) => setPwEverything(e.target.checked)} className="mt-0.5 accent-accent" />
+            <span>
+              Somebody else may know the old one
+              <span className="block text-text-muted">Also deletes your API tokens and stops notifications to your phones. Other sessions end either way.</span>
+            </span>
+          </label>
           {pwError && (
             <div className="rounded-xl border border-crit/25 bg-crit/10 px-4 py-2.5 text-xs text-crit">{pwError}</div>
           )}
@@ -543,7 +629,7 @@ export function AccountPanel() {
             <div className="flex flex-col gap-3">
               {!twoFactorEnabled && !twoFactorAllowed && (
                 <div className="rounded-xl border border-crit/25 bg-crit/10 px-4 py-2.5 text-xs text-crit">
-                  2FA is currently disabled on this server. Enable it under Settings &gt; Security before setting it up here.
+                  Two-factor authentication is switched off on this server. An administrator can allow it under Settings, Security.
                 </div>
               )}
               <p className="text-sm text-text-secondary">
@@ -563,11 +649,11 @@ export function AccountPanel() {
                 <Badge tone={twoFactorEnabled ? 'success' : 'neutral'} dot>{twoFactorEnabled ? 'active' : 'off'}</Badge>
               </div>
               {!twoFactorEnabled ? (
-                <Button size="sm" onClick={() => setSetupStep('password')}>
+                <Button size="sm" onClick={() => (hasPassword ? setSetupStep('password') : void startSetup())} disabled={!twoFactorAllowed || twoFaSave.busy}>
                   <ShieldCheck className="h-3.5 w-3.5" /> Set up 2FA
                 </Button>
               ) : (
-                <Button variant="ghost" size="sm" onClick={() => setSetupStep('password')}>
+                <Button variant="ghost" size="sm" onClick={() => (hasPassword ? setSetupStep('password') : void disableTwoFactor())} disabled={twoFaSave.busy}>
                   <ShieldOff className="h-3.5 w-3.5" /> Disable 2FA
                 </Button>
               )}
@@ -590,7 +676,7 @@ export function AccountPanel() {
 
           {setupStep === 'codes' && setupSecret && (
             <div className="flex flex-col gap-3">
-              <div className="rounded-xl border border-accent/20 bg-accent/soft p-4">
+              <div className="rounded-xl border border-accent/20 bg-accent-soft p-4">
                 <div className="mb-2 text-sm font-semibold text-text-primary">Scan with your authenticator app</div>
                 <p className="text-xs text-text-muted">
                   Add this secret to your authenticator (e.g. Google Authenticator, 1Password), then enter the 6-digit code below.
@@ -664,7 +750,7 @@ export function AccountPanel() {
                   {questionsConfigured && <Badge tone="success" dot>3 configured</Badge>}
                 </div>
                 <p className="mt-0.5 text-xs text-text-muted">
-                  Always works — even with no internet connection, purely local.
+                  They stand in for your password, never for your authenticator app.
                 </p>
               </div>
               <Button

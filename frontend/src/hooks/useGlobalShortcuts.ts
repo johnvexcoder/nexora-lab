@@ -1,7 +1,9 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useNavGroups } from '@/hooks/useNavigation';
 import { NAV_ITEMS } from '@/lib/navigation';
 import { useAuthStore } from '@/store/auth';
+import { useCopilotStore } from '@/store/copilot';
 import { useUiStore } from '@/store/ui';
 
 const CHORD_TIMEOUT_MS = 900;
@@ -20,6 +22,7 @@ export const SHORTCUTS: Array<{ group: string; items: Array<{ keys: string[]; la
     items: [
       { keys: ['mod', 'K'], label: 'Open command palette' },
       { keys: ['/'], label: 'Search' },
+      { keys: ['mod', 'I'], label: 'Ask the copilot' },
       { keys: ['['], label: 'Collapse or expand sidebar' },
       { keys: ['?'], label: 'Show keyboard shortcuts' },
     ],
@@ -37,6 +40,11 @@ export const SHORTCUTS: Array<{ group: string; items: Array<{ keys: string[]; la
  */
 export function useGlobalShortcuts(): void {
   const navigate = useNavigate();
+  const groups = useNavGroups();
+  const offered = useRef(groups);
+  useEffect(() => {
+    offered.current = groups;
+  });
 
   useEffect(() => {
     let chordAt = 0;
@@ -50,13 +58,23 @@ export function useGlobalShortcuts(): void {
         return;
       }
 
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'i') {
+        const { has } = useAuthStore.getState();
+        if (!has('ai.use') && !has('integrations.manage')) return;
+        // In a note it would make text italic
+        if (e.target instanceof HTMLElement && e.target.isContentEditable) return;
+        e.preventDefault();
+        useCopilotStore.getState().toggle();
+        return;
+      }
+
       if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
       if (ui.commandPaletteOpen || ui.shortcutsOpen) return;
 
       if (chordAt && Date.now() - chordAt < CHORD_TIMEOUT_MS) {
         chordAt = 0;
-        const item = NAV_ITEMS.find((n) => n.chord === e.key.toLowerCase());
-        if (item && (!item.permission || useAuthStore.getState().has(item.permission))) {
+        const item = offered.current.flatMap((g) => g.items).find((n) => n.chord === e.key.toLowerCase());
+        if (item) {
           e.preventDefault();
           navigate(item.to);
         }

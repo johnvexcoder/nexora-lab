@@ -1,5 +1,6 @@
 import { getDb } from '../db/database';
-import { getBoolSetting } from './settings';
+import { hit, networkOf } from './rateLimit';
+import { getBoolSetting, getIntSetting } from './settings';
 
 export interface AuditEntry {
   ts: number;
@@ -14,8 +15,12 @@ export interface AuditEntry {
   details?: string;
 }
 
+/** Entries a minute from one place about somebody who isn't signed in. Otherwise anybody could fill the disk. */
+const STRANGERS_PER_MINUTE = 30;
+
 export function audit(entry: AuditEntry): void {
   if (!getBoolSetting('security.auditEnabled')) return;
+  if (!entry.userId && entry.ip && !hit(`audit:${networkOf(entry.ip)}`, STRANGERS_PER_MINUTE).allowed) return;
   try {
     getDb()
       .prepare(
@@ -28,9 +33,9 @@ export function audit(entry: AuditEntry): void {
         entry.username ?? null,
         entry.role ?? null,
         entry.ip ?? null,
-        entry.userAgent ? entry.userAgent.slice(0, 500) : null,
+        entry.userAgent ? entry.userAgent.slice(0, 300) : null,
         entry.action,
-        entry.target ?? null,
+        entry.target ? entry.target.slice(0, 500) : null,
         entry.result,
         entry.details ? entry.details.slice(0, 2000) : null,
       );
@@ -93,7 +98,8 @@ export function auditActions(): string[] {
   );
 }
 
-export function purgeAudit(olderThanMs: number): number {
-  const res = getDb().prepare('DELETE FROM audit_logs WHERE ts < ?').run(Date.now() - olderThanMs);
-  return res.changes;
+/** Deletes what is older than wanted. */
+export function purgeAudit(now = Date.now()): number {
+  const days = Math.max(7, getIntSetting('security.auditDays', 365));
+  return getDb().prepare('DELETE FROM audit_logs WHERE ts < ?').run(now - days * 86_400_000).changes;
 }

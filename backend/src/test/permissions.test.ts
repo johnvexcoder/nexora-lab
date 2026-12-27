@@ -145,8 +145,8 @@ describe('permissions', () => {
   });
 
   describe('ALL_PERMISSIONS', () => {
-    it('contains exactly 30 permissions', () => {
-      assert.equal(ALL_PERMISSIONS.length, 30);
+    it('contains exactly 31 permissions', () => {
+      assert.equal(ALL_PERMISSIONS.length, 31);
     });
 
     it('has no duplicates', () => {

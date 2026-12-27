@@ -127,12 +127,20 @@ export function BackupsManager() {
     await scheduleSave.run(async () => {
       await endpoints.admin.settings.update({
         'backup.enabled': enabled,
-        'backup.hour': Number.parseInt(settings?.['backup.hour'] ?? '3', 10) || 3,
-        'backup.minute': Number.parseInt(settings?.['backup.minute'] ?? '0', 10) || 0,
-        'backup.retentionDaily': Number.parseInt(settings?.['backup.retentionDaily'] ?? '7', 10) || 7,
-        'backup.retentionWeekly': Number.parseInt(settings?.['backup.retentionWeekly'] ?? '4', 10) || 4,
-        'backup.retentionMonthly': Number.parseInt(settings?.['backup.retentionMonthly'] ?? '12', 10) || 12,
+        'backup.hour': Number(settings?.['backup.hour'] ?? 3),
+        'backup.minute': Number(settings?.['backup.minute'] ?? 0),
+        'backup.retentionDaily': Number(settings?.['backup.retentionDaily'] ?? 7),
+        'backup.retentionWeekly': Number(settings?.['backup.retentionWeekly'] ?? 4),
+        'backup.retentionMonthly': Number(settings?.['backup.retentionMonthly'] ?? 12),
       });
+      await queryClient.invalidateQueries({ queryKey: ['admin', 'settings'] });
+    });
+  }
+
+  async function saveNumber(key: string, value: string) {
+    if (value === settings?.[key]) return;
+    await scheduleSave.run(async () => {
+      await endpoints.admin.settings.update({ [key]: value });
       await queryClient.invalidateQueries({ queryKey: ['admin', 'settings'] });
     });
   }
@@ -180,7 +188,7 @@ export function BackupsManager() {
               >
                 <RotateCcw className="h-3.5 w-3.5" /> Restore
               </Button>
-              <Button variant="danger" size="sm" onClick={() => setConfirmAction({ kind: 'delete-backup', id: backup.id, file: backup.file })}>
+              <Button variant="danger" size="sm" aria-label={`Delete ${backup.file}`} onClick={() => setConfirmAction({ kind: 'delete-backup', id: backup.id, file: backup.file })}>
                 <Trash2 className="h-3.5 w-3.5" />
               </Button>
             </div>
@@ -196,6 +204,7 @@ export function BackupsManager() {
       >
         <Row label="Scheduled backups" description="Run daily, weekly (Sundays) and monthly (1st) backups">
           <Toggle
+            name="Scheduled backups"
             checked={settings?.['backup.enabled'] === 'true'}
             onChange={(next) => void saveSchedule(next)}
           />
@@ -207,12 +216,7 @@ export function BackupsManager() {
               min={0}
               max={23}
               defaultValue={settings?.['backup.hour'] ?? status?.hour ?? 3}
-              onBlur={(e) => {
-                void endpoints.admin.settings
-                  .update({ 'backup.hour': Number.parseInt(e.target.value, 10) || 3 })
-                  .then(invalidate)
-                  .catch(() => undefined);
-              }}
+              onBlur={(e) => void saveNumber('backup.hour', e.target.value)}
             />
           </Field>
           <Field label="Minute" hint="Local">
@@ -221,12 +225,7 @@ export function BackupsManager() {
               min={0}
               max={59}
               defaultValue={settings?.['backup.minute'] ?? status?.minute ?? 0}
-              onBlur={(e) => {
-                void endpoints.admin.settings
-                  .update({ 'backup.minute': Number.parseInt(e.target.value, 10) || 0 })
-                  .then(invalidate)
-                  .catch(() => undefined);
-              }}
+              onBlur={(e) => void saveNumber('backup.minute', e.target.value)}
             />
           </Field>
           <Field label="Keep daily" hint="Retention">
@@ -234,12 +233,7 @@ export function BackupsManager() {
               type="number"
               min={1}
               defaultValue={settings?.['backup.retentionDaily'] ?? status?.retention.daily ?? 7}
-              onBlur={(e) => {
-                void endpoints.admin.settings
-                  .update({ 'backup.retentionDaily': Number.parseInt(e.target.value, 10) || 7 })
-                  .then(invalidate)
-                  .catch(() => undefined);
-              }}
+              onBlur={(e) => void saveNumber('backup.retentionDaily', e.target.value)}
             />
           </Field>
           <Field label="Keep weekly">
@@ -247,12 +241,7 @@ export function BackupsManager() {
               type="number"
               min={1}
               defaultValue={settings?.['backup.retentionWeekly'] ?? status?.retention.weekly ?? 4}
-              onBlur={(e) => {
-                void endpoints.admin.settings
-                  .update({ 'backup.retentionWeekly': Number.parseInt(e.target.value, 10) || 4 })
-                  .then(invalidate)
-                  .catch(() => undefined);
-              }}
+              onBlur={(e) => void saveNumber('backup.retentionWeekly', e.target.value)}
             />
           </Field>
           <Field label="Keep monthly">
@@ -260,12 +249,7 @@ export function BackupsManager() {
               type="number"
               min={1}
               defaultValue={settings?.['backup.retentionMonthly'] ?? status?.retention.monthly ?? 12}
-              onBlur={(e) => {
-                void endpoints.admin.settings
-                  .update({ 'backup.retentionMonthly': Number.parseInt(e.target.value, 10) || 12 })
-                  .then(invalidate)
-                  .catch(() => undefined);
-              }}
+              onBlur={(e) => void saveNumber('backup.retentionMonthly', e.target.value)}
             />
           </Field>
         </div>
@@ -319,7 +303,7 @@ export function BackupsManager() {
               <Button variant="ghost" size="sm" onClick={() => setConfirmAction({ kind: 'restore-snapshot', id: snapshot.id, name: snapshot.name })}>
                 <RotateCcw className="h-3.5 w-3.5" /> Restore
               </Button>
-              <Button variant="danger" size="sm" onClick={() => setConfirmAction({ kind: 'delete-snapshot', id: snapshot.id, name: snapshot.name })}>
+              <Button variant="danger" size="sm" aria-label={`Delete ${snapshot.name}`} onClick={() => setConfirmAction({ kind: 'delete-snapshot', id: snapshot.id, name: snapshot.name })}>
                 <Trash2 className="h-3.5 w-3.5" />
               </Button>
             </div>

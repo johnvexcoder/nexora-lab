@@ -11,7 +11,7 @@ import { RANGE_MS, RANGES, type HistoryRange } from '../metrics/grid';
 import type { MetricsProvider } from '../providers/types';
 import { audit } from '../security/audit';
 import { requireAuth, requireAuthOrGuest, requirePermission } from '../security/middleware';
-import { roleHasPermission } from '../security/permissions';
+import { can } from '../security/session';
 
 const MIN_WINDOW_MS = 1_000;
 
@@ -187,7 +187,7 @@ export function createLogsRouter(provider: MetricsProvider): Router {
       res.status(404).json({ error: 'not_found' });
       return;
     }
-    if (saved.createdBy !== user.username && !roleHasPermission(user.role, 'settings.manage')) {
+    if (saved.createdBy !== user.username && !can(req.auth, 'settings.manage')) {
       res.status(403).json({ error: 'forbidden' });
       return;
     }

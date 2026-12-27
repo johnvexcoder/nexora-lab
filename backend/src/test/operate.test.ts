@@ -415,6 +415,55 @@ describe('actions', () => {
   });
 });
 
+describe('what an AI suggests', () => {
+  const tools = () => import('../ai/tools');
+  const ctx = (username: string, role: 'OPERATOR' | 'VIEWER') => ({ provider, timeZone: 'UTC', source: 'Copilot', auth: { user: { id: username, username, name: username, role, twoFactorEnabled: false, disabled: false, mustChangePassword: false }, sessionId: '' } });
+  const suggest = async (args: object, tool = 'suggest_action') => {
+    const { text, error } = await (await tools()).runTool(ctx('operator', 'OPERATOR'), tool, args);
+    assert.equal(error, false, text);
+    return (JSON.parse(text) as { suggestion: string }).suggestion;
+  };
+
+  it('happens only when a person says so, in their name', async () => {
+    const id = await suggest({ host: 'one', action: 'container.restart', args: { name: 'web' }, reason: 'It hangs.' });
+    assert.equal(fake.asked.length, 0, 'nothing has happened yet');
+    const shown = (await api('GET', `/api/ai/suggestions/${id}`)).json.suggestion;
+    assert.deepEqual([shown.problem, shown.mayApprove, shown.reason], [null, true, 'It hangs.']);
+    assert.ok(shown.effect.length > 0);
+    assert.equal((await api('POST', `/api/ai/suggestions/${id}/approve`, {}, viewer)).status, 403);
+    const both = await Promise.all([api('POST', `/api/ai/suggestions/${id}/approve`, {}, operator), api('POST', `/api/ai/suggestions/${id}/approve`, {}, admin)]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [201, 409], 'two people at once start it once');
+    const done = await finished(both.find((r) => r.status === 201)!.json.operation);
+    assert.equal(done.status, 'ok');
+    assert.deepEqual(fake.asked.map((a) => [a.action, a.args.name]), [['container.restart', 'web']]);
+    assert.ok(['operator', 'admin'].includes(fake.asked[0].by));
+  });
+
+  it('is checked again at that moment', async () => {
+    const id = await suggest({ host: 'one', action: 'container.restart', args: { name: 'web' }, reason: 'It hangs.' });
+    settings.setSetting('security.emergencyLock', 'true');
+    assert.ok([403, 409, 423].includes((await api('POST', `/api/ai/suggestions/${id}/approve`, {})).status));
+    settings.setSetting('security.emergencyLock', 'false');
+    fake.allow = { containers: ['db'] };
+    await introduce('one');
+    await until('new list', () => hosts().get('one')!.description!.allow.containers[0] === 'db');
+    const r = await api('POST', `/api/ai/suggestions/${id}/approve`, {});
+    assert.deepEqual([r.status, /leaves out web/.test(r.json.message)], [409, true]);
+    assert.equal(fake.asked.length, 0);
+    assert.equal((await api('GET', `/api/ai/suggestions/${id}`)).json.suggestion.status, 'open');
+  });
+
+  it('may be a runbook', async () => {
+    const book = runbooks.listBooks()[0];
+    const { text, error } = await (await tools()).runTool(ctx('operator', 'OPERATOR'), 'suggest_runbook', { runbook: book.id, hosts: ['one'], reason: 'Due.' });
+    if (error) return assert.match(text, /\w/);
+    const id = (JSON.parse(text) as { suggestion: string }).suggestion;
+    const r = await api('POST', `/api/ai/suggestions/${id}/approve`, {});
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    assert.ok(Number(r.json.run) > 0);
+  });
+});
+
 describe('updates', () => {
   const list = { manager: 'apt', packages: [{ name: 'openssl', from: '1', to: '2', security: true, severity: 'important' }, { name: 'curl', from: '1', to: '2' }], tellsSecurity: true, restart: false };
 
@@ -692,6 +741,7 @@ describe('step-up', () => {
 
     const id = (db.getDb().prepare(`SELECT id FROM users WHERE username = 'operator'`).get() as { id: string }).id;
     const { secret } = users.setupTwoFactor(id);
+    assert.ok(users.enableTwoFactor(id, cryptoLib.totpFor(secret)));
     const code = cryptoLib.totpFor(secret);
     assert.equal((await step({ password: PASSWORD }, operator)).status, 400);
     assert.equal((await step({ code }, operator)).status, 200);
