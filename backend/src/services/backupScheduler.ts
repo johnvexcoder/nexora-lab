@@ -1,4 +1,5 @@
-import { createBackup } from './backups';
+import { createBackup, type BackupType } from './backups';
+import { getDb } from '../db/database';
 import { getBoolSetting, getIntSetting, setSetting, getSetting } from '../security/settings';
 import { notifyDispatcher } from './notifyDispatch';
 
@@ -8,46 +9,91 @@ import { notifyDispatcher } from './notifyDispatch';
  *   daily   – every day at HH:MM
  *   weekly  – every Sunday at HH:MM
  *   monthly – on the 1st at HH:MM
- * Tracked via settings `backup.last.<type>` (ISO day key) so the schedule
- * survives restarts without needing persistence in a table.
+ * One that was missed because Nexora wasn't running is made up for as soon as
+ * it is, and one that failed is tried again every hour. The settings
+ * `backup.last.<type>` say when the last one began, so the schedule survives
+ * restarts without needing persistence in a table.
  */
 
 const CHECK_INTERVAL_MS = 60_000;
+const RETRY_MS = 60 * 60_000;
+
+type Scheduled = Exclude<BackupType, 'manual'>;
+const SCHEDULED: Scheduled[] = ['daily', 'weekly', 'monthly'];
+
+/** The backups that failed: which one it was, and when it was last tried. */
+const failed = new Map<Scheduled, { slot: number; triedAt: number }>();
+let running: Promise<void> | null = null;
 
 export function startBackupScheduler(): NodeJS.Timeout {
-  const timer = setInterval(runSchedule, CHECK_INTERVAL_MS);
+  const check = () => {
+    runSchedule().catch((err) => console.error('[backup] schedule check failed:', err instanceof Error ? err.message : err));
+  };
+  const timer = setInterval(check, CHECK_INTERVAL_MS);
   timer.unref();
-  runSchedule().catch(() => undefined);
+  check();
   return timer;
 }
 
-export async function runSchedule(): Promise<void> {
+/** The latest moment, up to now, at which this backup should have been made. */
+function latestSlot(type: Scheduled, now: number): number {
+  const t = new Date(now);
+  const day = { daily: t.getDate(), weekly: t.getDate() - t.getDay(), monthly: 1 }[type];
+  const slot = new Date(t.getFullYear(), t.getMonth(), day, getIntSetting('backup.hour', 3), getIntSetting('backup.minute', 0));
+  if (slot.getTime() > now) {
+    if (type === 'monthly') slot.setMonth(slot.getMonth() - 1);
+    else slot.setDate(slot.getDate() - (type === 'weekly' ? 7 : 1));
+  }
+  return slot.getTime();
+}
+
+/** When the last one began. Before the first one, when Nexora was set up: nothing was missed before that. */
+function lastMade(type: Scheduled, now: number): number {
+  const value = getSetting(`backup.last.${type}`);
+  // Older versions wrote down the day only
+  const at = value.length === 10 ? Math.min(Date.parse(`${value}T23:59:59Z`), now) : Date.parse(value);
+  // The clock was wrong back then
+  if (at > now) return 0;
+  if (!Number.isNaN(at)) return at;
+  return (getDb().prepare('SELECT MIN(created_at) AS at FROM users').get() as { at: number | null }).at ?? 0;
+}
+
+/** A large database can take longer than the time between two checks. */
+export function runSchedule(now = Date.now()): Promise<void> {
+  running ??= makeDue(now).finally(() => {
+    running = null;
+  });
+  return running;
+}
+
+async function makeDue(now: number): Promise<void> {
   if (!getBoolSetting('backup.enabled')) return;
-  const hour = getIntSetting('backup.hour', 3);
-  const minute = getIntSetting('backup.minute', 0);
-  const now = new Date();
-  if (now.getHours() !== hour || now.getMinutes() !== minute) return;
-
-  const dayKey = now.toISOString().slice(0, 10);
-  const schedules: Array<{ type: 'daily' | 'weekly' | 'monthly'; due: boolean }> = [
-    { type: 'daily', due: true },
-    { type: 'weekly', due: now.getDay() === 0 },
-    { type: 'monthly', due: now.getDate() === 1 },
-  ];
-
-  for (const schedule of schedules) {
-    const key = `backup.last.${schedule.type}`;
-    if (!schedule.due) continue;
-    if (getSetting(key) === dayKey) continue;
+  for (const type of SCHEDULED) {
+    const slot = latestSlot(type, now);
+    if (lastMade(type, now) >= slot) continue;
+    const before = failed.get(type);
+    const again = before?.slot === slot;
+    if (again && now - before.triedAt < RETRY_MS) continue;
     try {
-      await createBackup(schedule.type, `scheduled ${schedule.type} backup`);
-      setSetting(key, dayKey);
+      await createBackup(type, `scheduled ${type} backup`);
+      setSetting(`backup.last.${type}`, new Date(now).toISOString());
+      failed.delete(type);
     } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
-      notifyDispatcher.notifyBackupFailure(schedule.type, errorMsg);
-      // leave key unset so the next minute retries
+      failed.set(type, { slot, triedAt: now });
+      // One message and one line in the list, however often it fails
+      if (again) forgetEarlierFailures(type, slot);
+      else notifyDispatcher.notifyBackupFailure(type, err instanceof Error ? err.message : String(err));
     }
   }
+}
+
+function forgetEarlierFailures(type: Scheduled, since: number): void {
+  getDb()
+    .prepare(
+      `DELETE FROM backups WHERE type = @type AND status = 'failed' AND created_at >= @since
+         AND rowid < (SELECT MAX(rowid) FROM backups WHERE type = @type AND status = 'failed')`,
+    )
+    .run({ type, since });
 }
 
 export function backupStatus(): {
@@ -66,6 +112,6 @@ export function backupStatus(): {
       weekly: getIntSetting('backup.retentionWeekly', 4),
       monthly: getIntSetting('backup.retentionMonthly', 12),
     },
-    lastRun: getSetting('backup.last.daily') || null,
+    lastRun: getSetting('backup.last.daily').slice(0, 10) || null,
   };
 }

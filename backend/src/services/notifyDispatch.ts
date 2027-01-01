@@ -39,7 +39,7 @@ export const notifyDispatcher = {
   },
 
   notifyBackupFailure(type: string, error: string): void {
-    announceSystem('Backup Failed', `Scheduled ${type} backup failed.\nError: ${error}\n${now()}`, 'critical');
+    announceSystem('Backup Failed', `Scheduled ${type} backup failed. Nexora tries again every hour.\nError: ${error}\n${now()}`, 'critical');
   },
 
   /** A note from a person, also by email to the people it is for. */

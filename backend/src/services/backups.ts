@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
+import Database from 'better-sqlite3';
 import { config } from '../config';
 import { getDb, closeDb, dbFilePath } from '../db/database';
 import { getAllSettings, getFeaturesMap } from '../security/settings';
@@ -19,12 +20,6 @@ export interface BackupMeta {
 
 const BACKUPS_DIR = () => path.join(config.dataDir, 'backups');
 
-function ensureDir(): string {
-  const dir = BACKUPS_DIR();
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
-}
-
 /**
  * Online SQLite backup via better-sqlite3's `db.backup()` — the safest way to
  * snapshot a WAL database without stopping the server. A JSON manifest records
@@ -32,12 +27,13 @@ function ensureDir(): string {
  */
 export async function createBackup(type: BackupType, note?: string, by?: string): Promise<BackupMeta> {
   const id = randomBytes(8).toString('hex');
-  const dir = ensureDir();
   const ts = new Date().toISOString().replace(/[:.]/g, '-');
-  const file = path.join(dir, `nexora-${ts}-${type}-${id}.db`);
+  const file = path.join(BACKUPS_DIR(), `nexora-${ts}-${type}-${id}.db`);
   const db = getDb();
+  let made: BackupMeta;
 
   try {
+    fs.mkdirSync(BACKUPS_DIR(), { recursive: true });
     await db.backup(file);
     fs.chmodSync(file, 0o600);
     const size = fs.statSync(file).size;
@@ -71,15 +67,18 @@ export async function createBackup(type: BackupType, note?: string, by?: string)
     getDb()
       .prepare('INSERT INTO backups (id, type, file, size, created_at, status, note) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(id, type, file, size, Date.now(), 'ok', note ?? null);
-
-    pruneRetention();
-    return { id, type, file, size, createdAt: Date.now(), status: 'ok', note: note ?? null };
+    made = { id, type, file, size, createdAt: Date.now(), status: 'ok', note: note ?? null };
   } catch (err) {
+    for (const partial of [file, `${file}.manifest.json`]) {
+      if (fs.existsSync(partial)) fs.rmSync(partial);
+    }
     getDb()
       .prepare('INSERT INTO backups (id, type, file, size, created_at, status, note) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(id, type, file, 0, Date.now(), 'failed', String(err));
     throw err;
   }
+  pruneRetention();
+  return made;
 }
 
 /** Retention policy: keep N daily, M weekly, K monthly (manual backups kept). */
@@ -142,45 +141,67 @@ export function deleteBackup(id: string): boolean {
 }
 
 /**
- * Restore a backup file: protect the current DB, then swap the backup in.
+ * What a database consists of. The last two hold changes that were cut off, and
+ * SQLite puts them into whatever database it finds next to them.
+ */
+const PARTS = ['', '-wal', '-journal'];
+
+function removeDb(file: string): void {
+  for (const suffix of [...PARTS, '-shm']) fs.rmSync(file + suffix, { force: true });
+}
+
+/** Throws unless the file is a whole Nexora database. Leaves it as a single file. */
+function checkBackup(file: string): void {
+  const db = new Database(file, { fileMustExist: true });
+  try {
+    if (db.pragma('quick_check', { simple: true }) !== 'ok') throw new Error('it is damaged');
+    for (const table of ['users', 'settings', 'integrations', 'metrics']) {
+      if (!db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table)) throw new Error('it is not from Nexora Lab');
+    }
+    db.pragma('journal_mode = DELETE');
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Restore a backup file: check a copy of it, move the current DB aside, then
+ * put the copy in its place. Until the copy is known to be good, nothing
+ * happens to the current DB. There may be none, on a new machine.
  * Requires a restart afterwards to fully resynchronize in-memory state.
  */
 export function restoreBackup(file: string): { restored: boolean; needsRestart: boolean; message: string } {
-  if (!fs.existsSync(file)) return { restored: false, needsRestart: true, message: 'backup file not found' };
-  const dataDir = config.dataDir;
   const live = dbFilePath();
-  const pre = `${live}.pre-restore-${Date.now()}`;
-
-  closeDb();
-
-  try {
-    // Verify it is a valid SQLite db before touching the live file.
-    const BetterSqlite3 = require('better-sqlite3') as typeof import('better-sqlite3');
-    const probe = new BetterSqlite3(file, { readonly: true });
-    try {
-      const check = probe.pragma('quick_check') as Array<{ quick_check: string }>;
-      if (check.length !== 1 || check[0].quick_check !== 'ok') throw new Error('Integrity check failed');
-      for (const table of ['users', 'settings', 'integrations', 'metrics']) {
-        if (!probe.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table)) throw new Error('Not a Nexora Lab backup');
-      }
-    } finally { probe.close(); }
-  } catch {
-    getDb(); // reopen
-    return { restored: false, needsRestart: false, message: 'backup file is not a valid SQLite database' };
-  }
-
   if (path.resolve(file) === path.resolve(live)) {
-    getDb();
     return { restored: false, needsRestart: false, message: 'choose a backup, not the live database' };
   }
-  fs.copyFileSync(live, pre);
+
+  // SQLite can't open a backup in a folder it may not write to, such as a read-only mount
+  const next = `${live}.restoring`;
   try {
-    fs.copyFileSync(file, live);
-  } catch {
-    fs.copyFileSync(pre, live);
-    getDb();
-    return { restored: false, needsRestart: false, message: 'restore copy failed' };
+    fs.mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
+    removeDb(next);
+    for (const suffix of PARTS) {
+      if (suffix && !fs.existsSync(file + suffix)) continue;
+      fs.copyFileSync(file + suffix, next + suffix);
+      fs.chmodSync(next + suffix, 0o600);
+    }
+    checkBackup(next);
+  } catch (err) {
+    removeDb(next);
+    return { restored: false, needsRestart: false, message: `cannot use this backup: ${err instanceof Error ? err.message : String(err)}` };
   }
+
+  closeDb();
+  const pre = `${live}.pre-restore-${Date.now()}`;
+  const hadDb = fs.existsSync(live);
+  // Nexora doesn't close its database when it is stopped, so there is nearly
+  // always a `-wal`. Left here, it would undo the restore.
+  for (const suffix of PARTS) {
+    if (fs.existsSync(live + suffix)) fs.renameSync(live + suffix, pre + suffix);
+  }
+  fs.rmSync(`${live}-shm`, { force: true });
+  fs.renameSync(next, live);
   getDb();
-  return { restored: true, needsRestart: true, message: `previous db kept at ${pre}` };
+  return { restored: true, needsRestart: true, message: hadDb ? `previous db kept at ${pre}` : 'there was no database here before' };
 }

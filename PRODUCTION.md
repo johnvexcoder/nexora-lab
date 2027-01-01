@@ -398,7 +398,7 @@ cp .env backup-export/deployment.env
 chmod -R go-rwx backup-export
 ```
 
-If using a generated encryption key, also copy `/data/secrets.key`. Backups contain password hashes, sessions, settings, and encrypted credentials: encrypt the export using your backup system and restrict access. The manifest is not a replacement for the encryption key. Copying a live `homelab.db` file alone is not a safe SQLite/WAL backup. Manual backups are retained indefinitely; automatic daily/weekly/monthly retention is configured in Settings. Check free space and backup delivery separately from container health.
+If using a generated encryption key, also copy `/data/secrets.key`. Backups contain password hashes, sessions, settings, and encrypted credentials: encrypt the export using your backup system and restrict access. The manifest is not a replacement for the encryption key. Copying a live `homelab.db` file alone is not a safe SQLite/WAL backup. Manual backups are retained indefinitely; automatic daily/weekly/monthly retention is configured in Settings. A scheduled backup that was missed because Nexora was off is made as soon as it runs again, and one that failed is tried again every hour. Check free space and backup delivery separately from container health.
 
 ## Restore and disaster recovery
 
@@ -413,7 +413,9 @@ docker compose run --rm --no-deps backend node dist/cli/dashboardctl.js verify-d
 docker compose up -d --wait
 ```
 
-For total host loss, check out the same release, restore `deployment.env` as `.env` with mode 600, build, and restore the database as above. Restore the exact `SECRET_ENCRYPTION_KEY`, or restore `secrets.key` to `/data/secrets.key` with owner 1000:1000 and mode 600 before starting. Restoring a newer schema into older code is not supported. The CLI retains a `.pre-restore-*` database in the volume; the supplied backup must pass SQLite integrity and Nexora table checks. Verify administrator login, settings, integrations, agent keys, telemetry and backup creation after restoration. Restored sessions/keys may become valid again; revoke sessions and rotate agent keys if recovering from compromise.
+The backend runs as user 1000 and has to be able to read the files in `backup-export`.
+
+For total host loss, check out the same release or a newer one, restore `deployment.env` as `.env` with mode 600, build, and restore the database as above; the new data volume may be empty. Restore the exact `SECRET_ENCRYPTION_KEY`, or restore `secrets.key` to `/data/secrets.key` with owner 1000:1000 and mode 600 before starting. Restoring a newer schema into older code is not supported. The supplied backup must pass SQLite integrity and Nexora table checks before anything is replaced. The CLI retains the previous database in the volume as `homelab.db.pre-restore-*`, usually with a `-wal` file that belongs to it: keep the two together. To undo a restore, restore that file the same way. Verify administrator login, settings, integrations, agent keys, telemetry and backup creation after restoration. Restored sessions/keys may become valid again; revoke sessions and rotate agent keys if recovering from compromise.
 
 ## Upgrade and rollback
 

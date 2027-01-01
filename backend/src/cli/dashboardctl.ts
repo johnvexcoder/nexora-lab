@@ -177,7 +177,7 @@ function restore(): void {
   }
   const result = restoreBackup(file);
   console.log(`[dashboardctl] restore ${result.restored ? 'OK' : 'FAILED'}: ${result.message}`);
-  console.log('[dashboardctl] restart the backend for the restored database to take effect.');
+  if (result.restored) console.log('[dashboardctl] restart the backend for the restored database to take effect.');
   process.exit(result.restored ? 0 : 1);
 }
 
