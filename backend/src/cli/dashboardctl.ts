@@ -6,6 +6,7 @@
  *   npm run dashboardctl -- status
  *   npm run dashboardctl -- backup
  *   npm run dashboardctl -- restore <file-or-backup-id>
+ *   npm run dashboardctl -- recover <recovery kit or folder> [--list] [--from <storage>] [--at <time>]
  *   npm run dashboardctl -- recovery
  *   npm run dashboardctl -- reset-admin [--password <pw>] [--username <u>]
  *   npm run dashboardctl -- reset-settings
@@ -34,7 +35,13 @@ import { listUsers, createUser, getUserByUsername, updateUser, countUsers } from
 import { endAccess, inShort } from '../security/access';
 import { createBackup, listBackups, restoreBackup } from '../services/backups';
 import { keyToFile, rotateSecrets } from '../security/secrets';
+import { checkBackup } from '../services/checkBackup';
+import { otherInstance } from '../services/instanceLock';
+import { envKey } from '../copies/bringBack';
+import { fetchCopy, findSources, placeKey, workFile, WrongKeyError } from '../copies/recovery';
 import { randomBytes } from 'node:crypto';
+import { existsSync, rmSync } from 'node:fs';
+import { createInterface } from 'node:readline/promises';
 
 const [cmd, ...args] = process.argv.slice(2);
 
@@ -58,6 +65,9 @@ Commands:
   logs [n]                  Tail the backend log file (default 100 lines)
   backup                    Create a manual backup (DB + manifest)
   restore <file|id>         Restore from a backup file or listed backup id
+  recover <kit|folder>      Bring Nexora back from a copy on a NAS or cloud storage.
+                            Asks for the recovery code, or takes NEXORA_RECOVERY_CODE.
+                            --list shows the copies, --from <storage> and --at <time> pick one
   recovery                  Guided recovery: verify DB, show latest backup
   reset-admin               Reset/initialise the admin account
   reset-settings            Restore factory default settings & feature flags
@@ -88,7 +98,11 @@ async function main(): Promise<void> {
       break;
     }
     case 'restore':
+      await alone();
       restore();
+      break;
+    case 'recover':
+      await recover();
       break;
     case 'recovery':
       recovery();
@@ -165,6 +179,70 @@ function logs(n: number): void {
   }
   const lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).slice(-n);
   console.log(lines.join('\n'));
+}
+
+/** What replaces the database must not do so under a running Nexora. */
+async function alone(): Promise<void> {
+  const other = await otherInstance();
+  if (other) fail(`Nexora is still running on ${config.dataDir} (process ${other.pid} on ${other.host}). Stop it first.`);
+}
+
+const option = (name: string): string | undefined => {
+  const at = args.indexOf(name);
+  return at === -1 ? undefined : (args[at + 1] ?? fail(`${name} needs a value`));
+};
+
+async function recover(): Promise<void> {
+  const from = args[0];
+  if (!from || from.startsWith('--')) fail('usage: dashboardctl recover <recovery kit or folder> [--list] [--from <storage>] [--at <time>]');
+  if (!existsSync(from)) fail(`${from} isn't there.`);
+  const [only, when] = [option('--from'), option('--at')];
+  const before = when === undefined ? Infinity : Date.parse(when);
+  if (Number.isNaN(before)) fail(`"${when}" is not a time. Use one like 2027-01-31T18:00.`);
+  await alone();
+
+  const code = process.env.NEXORA_RECOVERY_CODE || (await ask('[dashboardctl] recovery code: '));
+  const { kit, sources } = await findSources(from, code, (line) => console.log(`[dashboardctl]   ${line}`)).catch((err: Error) => fail(err.message));
+  const choices = sources
+    .filter((s) => only === undefined || s.name === only)
+    .flatMap((s) => s.copies.filter((c) => c.at <= before).map((copy) => ({ ...s, copy })))
+    .sort((a, b) => b.copy.at - a.copy.at);
+  if (args.includes('--list')) {
+    for (const c of choices) console.log(`  ${new Date(c.copy.at).toISOString()}  ${c.name}`);
+    return;
+  }
+  if (choices.length === 0) fail('there is no copy to use.');
+
+  for (const { name, remote, copies, copy } of choices.slice(0, 10)) {
+    console.log(`[dashboardctl] fetching the copy from ${new Date(copy.at).toISOString()} on ${name}`);
+    const target = workFile('recover');
+    try {
+      const { secretsKey } = await fetchCopy(remote, copies, copy, Buffer.from(kit.key, 'hex'), target);
+      checkBackup(target);
+      const keyFile = placeKey(secretsKey, envKey());
+      if (keyFile) console.log(`[dashboardctl] the key for stored passwords is in ${keyFile}`);
+      const result = restoreBackup(target);
+      if (!result.restored) fail(result.message);
+      console.log(`[dashboardctl] ${result.message}`);
+      console.log('[dashboardctl] Start Nexora now. Sign in as before.');
+      return;
+    } catch (err) {
+      if (err instanceof WrongKeyError) fail(err.message);
+      console.log(`[dashboardctl] this one can't be used: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      for (const suffix of ['', '-wal', '-shm', '-journal']) rmSync(target + suffix, { force: true });
+    }
+  }
+  fail('none of the newest copies can be used. Try an older one with --at.');
+}
+
+async function ask(question: string): Promise<string> {
+  const lines = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return await lines.question(question);
+  } finally {
+    lines.close();
+  }
 }
 
 function restore(): void {

@@ -8,12 +8,8 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { ConfirmModal } from '@/components/ui/Modal';
 import { relativeTime, cn } from '@/lib/utils';
-
-function formatSize(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${bytes} B`;
-}
+import { formatSize } from '@/lib/copies';
+import { Copies } from './Copies';
 
 type ConfirmAction =
   | { kind: 'restore-backup'; id: string; file: string }
@@ -147,9 +143,11 @@ export function BackupsManager() {
 
   return (
     <div className="flex flex-col gap-4">
+      <Copies />
+
       <Section
-        title="Database backups"
-        subtitle="Online SQLite snapshots with retention pruning"
+        title="Backups on this machine"
+        subtitle="Kept next to the database, for going back after a mistake or an update"
         icon={<Archive className="h-4 w-4" />}
         action={
           <div className="flex items-center gap-2">

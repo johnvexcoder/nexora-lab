@@ -1,4 +1,5 @@
 import { api } from './client';
+import type { CopiesResponse, CopyStorage, Heartbeat, StorageInput } from '@/types/copies';
 import type { PushDevice, PushState, PushWishes } from '@/types/push';
 import type { SiteInput, SitesResponse } from '@/types/sites';
 import type {
@@ -92,6 +93,21 @@ import type {
 } from '@/types';
 
 export const endpoints = {
+  copies: {
+    get: () => api.get<CopiesResponse>('/copies'),
+    add: (input: StorageInput) => api.post<{ storage: CopyStorage }>('/copies/storages', input),
+    change: (id: string, input: StorageInput) => api.put<{ storage: CopyStorage }>(`/copies/storages/${id}`, input),
+    remove: (id: string) => api.delete<{ ok: true }>(`/copies/storages/${id}`),
+    copyNow: (id: string) => api.post<{ storage: CopyStorage }>(`/copies/storages/${id}/copy`),
+    test: (id: string) => api.post<{ storage: CopyStorage }>(`/copies/storages/${id}/test`),
+    list: (id: string) => api.get<{ copies: Array<{ name: string; at: number }> }>(`/copies/storages/${id}/copies`),
+    bringBack: (id: string, name: string) => api.post<{ ok: true }>(`/copies/storages/${id}/restore`, { name }),
+    newCode: () => api.post<{ code: string }>('/copies/recovery-code'),
+    kit: () => api.text('/copies/recovery-kit'),
+    sshKey: () => api.get<{ publicKey: string }>('/copies/ssh-key'),
+    heartbeat: (url: string) => api.put<{ heartbeat: Heartbeat }>('/copies/heartbeat', { url }),
+  },
+
   ping: () => api.get<{ pong: true; ts: number }>('/ping'),
 
   health: () => api.get<{ status: string; mockMode: boolean; demoCredentials: boolean; timestamp: number }>('/health'),

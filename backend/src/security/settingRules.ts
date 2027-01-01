@@ -96,4 +96,4 @@ export function needsSuperAdmin(key: string, next: string, now: string): boolean
 
 /** Who gets in, how, and what is written down is not turned back by going back to older settings. */
 export const keptOnRestore = (key: string): boolean =>
-  key.startsWith('sso.') || key.startsWith('push.') || key.startsWith('security.smtp') || key === 'security.emergencyLock' || SAFEGUARDS.has(key);
+  key.startsWith('sso.') || key.startsWith('push.') || key.startsWith('copies.') || key === 'heartbeat.url' || key.startsWith('security.smtp') || key === 'security.emergencyLock' || SAFEGUARDS.has(key);

@@ -9,7 +9,7 @@ import { getEncryptionKey } from './secrets';
  * that they are set, so they can't end up in an answer, a snapshot or the
  * manifest of a backup.
  */
-const SEALED = new Set(['security.smtpPassword', 'sso.clientSecret', 'push.privateKey']);
+const SEALED = new Set(['security.smtpPassword', 'sso.clientSecret', 'push.privateKey', 'copies.key', 'copies.recovery', 'copies.sshKey', 'heartbeat.url']);
 const SEAL = 'sealed:';
 /** What stands for a secret that is set. Writing it back changes nothing. */
 export const SECRET_MASK = '••••••••••';

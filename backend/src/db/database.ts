@@ -637,6 +637,22 @@ function migrate(database: Database.Database): void {
     );
   `);
 
+  // Where copies of this database go (src/copies)
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS copy_storages (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL,         -- folder, s3, webdav, sftp
+      config TEXT NOT NULL,       -- JSON
+      secrets TEXT,               -- JSON, encrypted
+      plan TEXT NOT NULL,         -- JSON: how often, how long to keep, how often to test
+      enabled INTEGER NOT NULL DEFAULT 1,
+      state TEXT NOT NULL,        -- JSON: how it went, and what is there
+      created_at INTEGER NOT NULL,
+      simulated INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+
   // Sites (src/sites)
   database.exec(`
     CREATE TABLE IF NOT EXISTS agent_places (

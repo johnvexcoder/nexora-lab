@@ -5,6 +5,7 @@ import { createAuthRouter } from './auth/routes';
 import { createAdminRouter } from './admin/routes';
 import { authenticateAgent, createAgentRouter } from './routes/agent';
 import { createAlertsRouter } from './routes/alerts';
+import { createCopiesRouter } from './routes/copies';
 import { createBoardsRouter, createStatusRouter, createWallRouter, createWallsRouter } from './routes/boards';
 import { wallMayRead } from './boards/walls';
 import { createLogsRouter } from './routes/logs';
@@ -129,6 +130,7 @@ export function createApp(ctx: ApiContext): Express {
   app.use('/api/tokens', createTokensRouter());
   app.use('/api/sites', createSitesRouter(ctx.metrics));
   app.use('/api/push', createPushRouter());
+  app.use('/api/copies', createCopiesRouter());
   app.use('/api/ai', createAiRouter(ctx.metrics));
   app.use('/api', createRouter(ctx));
 

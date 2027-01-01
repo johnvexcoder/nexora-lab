@@ -95,6 +95,13 @@ export function rotateSecrets(): { reencrypted: number } {
       getDb().prepare('UPDATE ai_connections SET key = ? WHERE id = ?').run(encryptSecret(plain, newKey), id);
       reencrypted += 1;
     }
+    const storages = getDb().prepare('SELECT id, secrets FROM copy_storages WHERE secrets IS NOT NULL').all() as Array<{ id: string; secrets: string }>;
+    for (const { id, secrets } of storages) {
+      const plain = decryptSecret(secrets, oldKey);
+      if (plain === null) throw new Error(`Cannot decrypt the login of backup storage ${id}; rotation aborted`);
+      getDb().prepare('UPDATE copy_storages SET secrets = ? WHERE id = ?').run(encryptSecret(plain, newKey), id);
+      reencrypted += 1;
+    }
     const { reencryptSettings } = require('./settings') as typeof import('./settings');
     reencrypted += reencryptSettings(oldKey, newKey);
     const { sealTotpSecrets } = require('./users') as typeof import('./users');

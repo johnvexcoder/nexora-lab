@@ -78,7 +78,8 @@ services:
       interval: 10s
       timeout: 3s
       retries: 3
-      start_period: 10s
+      # After a crash on another machine, Nexora first watches whether that one is really gone
+      start_period: 60s
 
   frontend:
     build:

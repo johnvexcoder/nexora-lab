@@ -380,7 +380,97 @@ All three are under **Dashboards** in the menu.
 
 The emergency lock under Settings → Access closes wallboards and the status page as well. Dashboards, wallboards and the status page are part of every database backup.
 
+## Copies on other machines
+
+If the machine with Nexora dies, its disk may be gone too. So let Nexora keep copies somewhere else: under Settings → Backups, as many storages as you like, each with its own timing.
+
+1. **Make a recovery code.** A super administrator does this once. Write it down or put it in a password manager that doesn't run on the same machine. Nexora shows it only once.
+2. **Add a storage.** Nexora tries it out before it is saved, sends the first copy at once, and then fetches it back to see that it can be restored.
+
+| Kind | What you need |
+| --- | --- |
+| **Folder or mounted NAS** | A folder that the backend container can see and user 1000 can write to, see below |
+| **Cloud storage (S3)** | A bucket and an access key that may read, write, list and delete in it. By their documentation, Amazon S3, Google Cloud Storage with an HMAC key, Cloudflare R2 and Backblaze B2 accept the requests Nexora makes |
+| **WebDAV** | The address of a folder, a user name and a password |
+| **SFTP** | Any machine with SSH. Add the key that Nexora shows to `~/.ssh/authorized_keys` of a user there; the folder has to exist |
+
+These were tested against stand-ins that check every request by the documentation, and SFTP against a real OpenSSH server. The cloud services themselves have not been tried yet.
+
+Every storage says when its last copy arrived, how much space the copies take, and when restoring was last tested. If copies stop arriving, or one can't be restored, your [notification channels](#notification-channels) get a message.
+
+| Setting | At first | |
+| --- | --- | --- |
+| **Make a copy every** | 10 minutes | From 30 seconds to 7 days. This is how much you can lose. The dialog says when it is too often for the size of your database |
+| **Keep all of them for** | 1 day | Then one a day stays |
+| **Then one a day, for** | 30 days | |
+| **But never more than** | no limit | |
+| **Test restoring every** | 7 days | Nexora fetches a copy and checks it |
+
+Nexora deletes old copies by itself. One full copy a day is sent, and in between only what has changed. Copies hold the whole database and the key for stored passwords, and they are encrypted before they leave. Logs and terminal recordings are not part of them.
+
+Keep at least one copy outside of the building. A NAS next to the server burns with it.
+
+**Backblaze B2** keeps what is deleted as hidden older versions. Set the bucket to keep only the last version, or it grows forever.
+
+### A NAS or a second disk
+
+Mount the share on the machine first, and make sure it is mounted before Docker starts. Then pass it on with a `docker-compose.override.yml` next to `docker-compose.yml`:
+
+```yaml
+services:
+  backend:
+    volumes:
+      - /mnt/nas/nexora:/copies
+```
+
+`docker compose up -d` applies it, and `/copies` is the folder to enter in Nexora. If the share is not mounted one day, Nexora says so instead of filling the disk of the machine. The live database stays on a local disk: SQLite, the way Nexora uses it, doesn't work over a network share.
+
+### Going back to a copy
+
+The clock next to a storage lists its copies. A super administrator can go back to one: Nexora fetches it, checks it, and restarts with it. The database of before stays in the volume as `homelab.db.pre-restore-*`.
+
+### On a new machine
+
+You need one of the storages, or the recovery kit if you downloaded it, and the recovery code. Nothing else from the old machine.
+
+1. Make sure the old one is off, if it still exists. Two of them would both send messages and act.
+2. Get the same release or a newer one, and create `.env` as for a [clean installation](#clean-installation), but leave `SECRET_ENCRYPTION_KEY=` **empty**. The key comes with the copy. Use the addresses of the new machine.
+3. Bring it back. With a NAS or disk, give the folder:
+
+```sh
+docker compose build
+docker compose run --rm --no-deps -v /mnt/nas/nexora:/copies:ro backend \
+  node dist/cli/dashboardctl.js recover /copies
+docker compose up -d --wait
+```
+
+With cloud storage, WebDAV or SFTP, give the kit. It is the file `recovery.json` next to the copies, or the one you downloaded, and it knows the storages and how to sign in to them:
+
+```sh
+docker compose run --rm --no-deps -v "$PWD/recovery.json:/recovery.json:ro" backend \
+  node dist/cli/dashboardctl.js recover /recovery.json
+```
+
+It asks for the recovery code, and takes the newest copy it can find. `--list` shows all of them, `--at 2027-01-31T18:00` takes the last one before that time, and `--from "NAME"` only looks at one storage.
+
+4. Sign in as before. Agents find Nexora again by themselves if the new machine has the address of the old one. Otherwise change the address in their configuration.
+
+Try this once before you need it, on a spare machine that can't reach your hosts.
+
+**Who has the recovery code and a copy can read everything in Nexora.** With a new code, kits are replaced with the next copy, but a kit that somebody saved before still opens with the old one. If the old code got into the wrong hands, also change the logins of your storages and what Nexora stores for other services.
+
+## When Nexora itself is gone
+
+Nexora can't report its own death, so let something outside of it watch. Under Settings → Backups, enter an address that Nexora calls once a minute. When the calls stop, the service behind it sends you a message.
+
+- **[Healthchecks.io](https://healthchecks.io/)** (also to host yourself, on another machine): make a check with a period of 1 minute and a grace time of 5, set up how it reaches you, and copy its ping URL.
+- **Uptime Kuma**, on another machine: add a monitor of the type Push, with a heartbeat interval of 60 seconds and a few retries, and copy its push URL.
+
+Turn off your alert for planned work, or expect a message about it. Both were tested against stand-ins only.
+
 ## Backups
+
+The backups here stay on the same machine. They are for going back after a mistake or an update; for the loss of the machine, use [copies on other machines](#copies-on-other-machines).
 
 Use the online backup API/UI or CLI to create a consistent SQLite snapshot:
 
@@ -415,7 +505,31 @@ docker compose up -d --wait
 
 The backend runs as user 1000 and has to be able to read the files in `backup-export`.
 
-For total host loss, check out the same release or a newer one, restore `deployment.env` as `.env` with mode 600, build, and restore the database as above; the new data volume may be empty. Restore the exact `SECRET_ENCRYPTION_KEY`, or restore `secrets.key` to `/data/secrets.key` with owner 1000:1000 and mode 600 before starting. Restoring a newer schema into older code is not supported. The supplied backup must pass SQLite integrity and Nexora table checks before anything is replaced. The CLI retains the previous database in the volume as `homelab.db.pre-restore-*`, usually with a `-wal` file that belongs to it: keep the two together. To undo a restore, restore that file the same way. Verify administrator login, settings, integrations, agent keys, telemetry and backup creation after restoration. Restored sessions/keys may become valid again; revoke sessions and rotate agent keys if recovering from compromise.
+For total host loss without [copies on other machines](#on-a-new-machine), check out the same release or a newer one, restore `deployment.env` as `.env` with mode 600, build, and restore the database as above; the new data volume may be empty. Restore the exact `SECRET_ENCRYPTION_KEY`, or restore `secrets.key` to `/data/secrets.key` with owner 1000:1000 and mode 600 before starting. Restoring a newer schema into older code is not supported. The supplied backup must pass SQLite integrity and Nexora table checks before anything is replaced. The CLI retains the previous database in the volume as `homelab.db.pre-restore-*`, usually with a `-wal` file that belongs to it: keep the two together. To undo a restore, restore that file the same way. Verify administrator login, settings, integrations, agent keys, telemetry and backup creation after restoration. Restored sessions/keys may become valid again; revoke sessions and rotate agent keys if recovering from compromise.
+
+## Kubernetes
+
+For a single machine, stay with Docker Compose: Kubernetes makes it harder and no safer. With three or more machines and storage that they share, such as Longhorn or Ceph, it can start Nexora on another machine when one fails.
+
+> **Not tried on a real cluster yet.** The setup in `deploy/kubernetes` follows the Kubernetes documentation, and its pod was started and checked with Podman. Try it with a cluster you can spare, and tell us how it went.
+
+It runs **one** Nexora. SQLite can't be shared, so don't raise the replicas: a second Nexora on the same data refuses to start. Agents stay on the hosts as they are, one each.
+
+1. In `deploy/kubernetes/nexora.yaml`, set the addresses in the ConfigMap, and the storage class and size if the default ones don't fit. In `kustomization.yaml`, set the release. Any other variable from `.env.example` can go into the ConfigMap as well.
+2. Make the namespace and the key, and keep the key somewhere safe:
+
+```sh
+kubectl create namespace nexora
+kubectl -n nexora create secret generic nexora --from-literal=SECRET_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+kubectl apply -k deploy/kubernetes
+kubectl -n nexora exec nexora-0 -c backend -- cat /data/.admin-initial-password
+```
+
+3. Point your ingress at the service `nexora`, port 80, with WebSockets allowed, and let agents reach `nexora-agents`, port 4443, without anything in between that ends TLS.
+
+**When a machine fails suddenly,** Kubernetes doesn't know whether it is dead or only cut off. It keeps the old pod and starts no new one until you delete that node or force the pod away, or your storage does that for you. Only do it when the machine is really off. Expect minutes without Nexora, not seconds, and still keep [copies](#copies-on-other-machines): shared storage doesn't protect from a mistake.
+
+To bring a copy back on a cluster, scale to 0, run `dashboardctl recover` in a pod of its own that has the volume `data-nexora-0`, and scale to 1 again. The key in the secret has to be empty or the one of the copy.
 
 ## Upgrade and rollback
 
@@ -446,6 +560,8 @@ docker compose up -d --wait
   ```
 
   If using SELinux, diagnose labels and choose an appropriately labeled dedicated data directory; do not disable SELinux globally. Never apply recursive ownership changes to the host root or Docker socket.
+- **"Another Nexora is using /data":** only one may. Stop the other one; after a crash on another machine, wait half a minute, and the new one takes over by itself. If it stays like that, look for a second stack or container with the same volume.
+- **Copies don't arrive:** the storage says why under Settings → Backups. "Isn't there" means that the folder is not mounted, or not passed on to the container. "Can't be used" means that user 1000 may not write there.
 - **No Docker data:** leave `DOCKER_ENABLED=false` on the dashboard. Check the Agent's optional socket mount and socket group. A read-only socket mount still grants daemon authority; use only on trusted hosts.
 - **Provider callback startup failure:** current CompositeProvider permits missing optional notification hooks. Rebuild the backend image and verify the running image matches the reviewed source.
 - **Login works but live updates fail:** confirm the exact `CORS_ORIGIN`, `/ws` proxy upgrade, and valid session. Revoked sessions are disconnected on the next broadcast. Secure cookies require HTTPS.
@@ -505,6 +621,7 @@ Nexora can restart services and open terminals on your machines, so it is worth 
 - **The page for a forgotten password shows whether an account has set up a way back in.** Somebody who can open Nexora could use that to find out names.
 - **Visitors see what you tick, and no more.** Logs and incidents can name any host, so think twice about those two.
 - **Backups hold everything** except the key. Keep the two apart, and both off the machine.
+- **Copies on other machines hold everything, the key included,** but are encrypted. They are as safe as your recovery code.
 - **It has been reviewed and tested by those who wrote it**, not by an independent firm. No one can promise you software without a hole, so keep Nexora up to date and off the open internet.
 
 Found a problem? Open an issue that says only that you found one, without details, and you'll hear how to send them.

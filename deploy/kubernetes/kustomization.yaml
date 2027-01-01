@@ -1,0 +1,12 @@
+# kubectl apply -k deploy/kubernetes
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: nexora
+resources:
+  - nexora.yaml
+images:
+  # The release to run, the same for both. It has to be newer than 1.1.0-rc.1
+  - name: ghcr.io/johnvexcoder/nexora-lab-backend
+    newTag: "1.1.0"
+  - name: ghcr.io/johnvexcoder/nexora-lab-frontend
+    newTag: "1.1.0"

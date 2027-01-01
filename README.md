@@ -81,6 +81,7 @@ This is the largest update so far. Nexora went from a dashboard to look at to a 
 | **More than one place** | – | Sites, each with its own state |
 | **Automation** | – | A documented API with tokens that can only do what you tick |
 | **Agent** | Needs Node.js | A single binary with packages for Debian, Fedora, Alpine, Arch and more |
+| **If its machine dies** | Nexora is gone | Encrypted copies on a NAS or in the cloud, and one code to bring it back |
 | **Joining a host** | Copy an API key | A one-time token, then mutual TLS with certificates that renew themselves |
 
 ## Try the demo first
@@ -182,7 +183,10 @@ The demo has a data volume of its own, so an installation next to it is not affe
 - **Accounts and roles,** two-factor sign-in, recovery codes, session control, optional guest access and an audit log.
 - **Single sign-on** over OpenID Connect, with rules that turn a group or an address into a role.
 - **API.** Tokens with scopes, documentation inside Nexora and an OpenAPI file.
-- **Backups** of the database on a schedule, with a command line tool for restoring and recovery.
+- **Copies on other machines.** Every few minutes an encrypted copy goes to a NAS, cloud storage, WebDAV or any machine with SSH, as many as you like. Nexora deletes old ones, and tests by itself that they can be restored.
+- **Recovery.** If its machine dies, one code brings Nexora back on a new one, with users, settings, dashboards and history.
+- **A watcher from outside.** Healthchecks.io or Uptime Kuma tells you when Nexora itself is gone.
+- **Backups** on the machine itself, on a schedule, for going back after a mistake or an update.
 - **Fast by keyboard.** <kbd>Ctrl</kbd> <kbd>K</kbd> finds any page, host, dashboard or action, and <kbd>?</kbd> lists the shortcuts.
 - **Yours to style.** Dark and light, seven accent colors, comfortable or compact.
 
@@ -251,7 +255,7 @@ flowchart LR
 ## Installation
 
 > [!NOTE]
-> Nexora Lab is a release candidate. It is well tested by its automated tests, but the full acceptance run on clean servers in [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) is still open. Single sign-on, phone notifications and the AI providers were tested against stand-ins that follow the documentation, not against the real services yet. Keep Nexora on a trusted network and keep backups.
+> Nexora Lab is a release candidate. It is well tested by its automated tests, but the full acceptance run on clean servers in [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) is still open. Single sign-on, phone notifications, cloud storage and the AI providers were tested against stand-ins that follow the documentation, not against the real services yet. Keep Nexora on a trusted network and keep backups.
 
 | | You need |
 | --- | --- |
@@ -277,7 +281,7 @@ sed -i "s|^SECRET_ENCRYPTION_KEY=.*|SECRET_ENCRYPTION_KEY=$(openssl rand -hex 32
 ```
 
 > [!IMPORTANT]
-> Keep a copy of `.env` somewhere safe. Without that key, a backup can't be read in full.
+> Keep a copy of `.env` somewhere safe. Without that key, a backup can't be read in full. Once Nexora runs, [let it keep copies on another machine](PRODUCTION.md#copies-on-other-machines): those bring the key along.
 
 ### 3. Start it
 
@@ -374,7 +378,9 @@ What Nexora has collected so far is copied over. More in [Long-term metrics](PRO
 | --- | --- |
 | **Update Nexora** | Make a backup, then `git pull` and `docker compose up -d --build --wait` |
 | **Back up** | Settings → Backups, or `docker compose exec backend node dist/cli/dashboardctl.js backup` |
-| **Restore** | Done with Nexora stopped, see [Restore and disaster recovery](PRODUCTION.md#restore-and-disaster-recovery) |
+| **Survive a dead machine** | Settings → Backups → Recovery code, then Add storage. [How it works](PRODUCTION.md#copies-on-other-machines) |
+| **Bring it back on a new machine** | `dashboardctl recover` with the recovery code, see [On a new machine](PRODUCTION.md#on-a-new-machine) |
+| **Restore a backup** | Done with Nexora stopped, see [Restore and disaster recovery](PRODUCTION.md#restore-and-disaster-recovery) |
 | **Reset the admin password** | Stop the backend, then `docker compose run --rm --no-deps backend node dist/cli/dashboardctl.js reset-admin` |
 | **Look at its own logs** | `docker compose logs --tail=100 backend frontend` |
 | **Check that it runs** | `curl http://localhost:3000/api/health` |
@@ -456,7 +462,7 @@ More in [Troubleshooting and recovery](PRODUCTION.md#troubleshooting-and-recover
 
 | Document | What it covers |
 | --- | --- |
-| **[PRODUCTION.md](PRODUCTION.md)** | Installing, HTTPS, single sign-on, AI, API, metrics, logs, alerts, actions, dashboards, backups, security and recovery |
+| **[PRODUCTION.md](PRODUCTION.md)** | Installing, HTTPS, single sign-on, AI, API, metrics, logs, alerts, actions, dashboards, copies, backups, recovery, Kubernetes and security |
 | **API** | In your own Nexora under `/docs/api` |
 | **[SETUP.md](SETUP.md)** | Working on the code |
 | **[PROTOCOL.md](PROTOCOL.md)** | How Nexora and its agents talk to each other |

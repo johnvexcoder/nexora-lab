@@ -32,15 +32,22 @@ export async function startApp({ hosts, demo = true } = {}) {
   const [api, web] = [await freePort(), await freePort()];
   const url = `http://localhost:${web}`;
   const env = { PATH: process.env.PATH, HOME: data, NODE_ENV: 'production', PORT: String(api), HOST: '127.0.0.1', DATA_DIR: data, MOCK_MODE: String(demo), DEPLOYMENT_PROFILE: 'development', CORS_ORIGIN: url, AGENT_TLS_ENABLED: 'false', ADMIN_INITIAL_PASSWORD: 'End2End-Only-For-Tests!', ...(hosts && { DEMO_HOSTS: String(hosts), HISTORY_ROLLUP_DAYS: '2' }) };
-  const backend = spawn(process.execPath, ['dist/index.js'], { cwd: path.join(root, 'backend'), env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let log = '';
+  let backend;
+  const start = () => {
+    backend = spawn(process.execPath, ['dist/index.js'], { cwd: path.join(root, 'backend'), env, stdio: ['ignore', 'pipe', 'pipe'] });
+    for (const stream of [backend.stdout, backend.stderr]) stream.on('data', (chunk) => (log = (log + chunk).slice(-20_000)));
+    // Nexora stops by itself to start anew, and counts on Docker for that
+    backend.once('exit', (code) => code === 0 && start());
+  };
+  start();
   // Also when a run is cut off
   const clean = () => {
+    backend.removeAllListeners('exit');
     backend.kill();
     rmSync(data, { recursive: true, force: true });
   };
   process.once('exit', clean);
-  let log = '';
-  for (const stream of [backend.stdout, backend.stderr]) stream.on('data', (chunk) => (log = (log + chunk).slice(-20_000)));
 
   for (let tries = 0; ; tries++) {
     const up = await fetch(`http://127.0.0.1:${api}/api/health`).then((r) => r.ok, () => false);
@@ -62,6 +69,7 @@ export async function startApp({ hosts, demo = true } = {}) {
     log: () => log,
     async stop() {
       await site.close();
+      backend.removeAllListeners('exit');
       backend.kill();
       await new Promise((resolve) => (backend.exitCode === null ? backend.once('exit', resolve) : resolve()));
       clean();

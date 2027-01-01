@@ -16,6 +16,9 @@ RUN npm prune --omit=dev
 
 # ---- Backend runtime stage ----
 FROM node:24-bookworm-slim AS runtime
+# For copies of the database to SFTP storages
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-client \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./

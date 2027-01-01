@@ -1,7 +1,9 @@
 import dns from 'node:dns';
+import { createReadStream, createWriteStream } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import { pipeline } from 'node:stream/promises';
 import { config } from '../config';
 
 /**
@@ -69,22 +71,49 @@ const publicLookup = lookup(true);
 
 export interface Reply {
   status: number;
+  headers?: http.IncomingHttpHeaders;
   body: Buffer;
+}
+
+export interface RequestOptions {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: Buffer;
+  /** Sent instead of `body`. */
+  upload?: { file: string; size: number };
+  /** Where the answer goes if it is a good one. */
+  download?: string;
+  /** For the whole request or, with a file, for as long as nothing moves. */
+  timeoutMs?: number;
+  maxBytes?: number;
+  publicOnly?: boolean;
 }
 
 /**
  * One request to such an address. Redirects are answers like any other, not
  * followed: they would lead to an address nobody has entered.
  */
-export function guardedRequest(url: URL, o: { method?: string; headers?: Record<string, string>; body?: Buffer; timeoutMs?: number; maxBytes?: number; publicOnly?: boolean } = {}): Promise<Reply> {
-  const { method = o.body ? 'POST' : 'GET', headers = {}, body, timeoutMs = 10_000, maxBytes = 1024 * 1024, publicOnly = false } = o;
+export function guardedRequest(url: URL, o: RequestOptions = {}): Promise<Reply> {
+  const { upload, download, body, headers = {}, publicOnly = false, maxBytes = 1024 * 1024 } = o;
+  const { method = body ? 'POST' : 'GET', timeoutMs = upload || download ? 60_000 : 10_000 } = o;
+  const length = upload?.size ?? body?.length;
   return new Promise((resolve, reject) => {
     if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('Only http and https addresses work');
     checkUrlAddress(url, publicOnly);
+    let answered = false;
     const req = (url.protocol === 'https:' ? https : http).request(
       url,
-      { method, lookup: publicOnly ? publicLookup : guardedLookup, signal: AbortSignal.timeout(timeoutMs), headers: { 'user-agent': 'nexora-lab', ...headers, ...(body && { 'content-length': String(body.length) }) } },
+      {
+        method,
+        lookup: publicOnly ? publicLookup : guardedLookup,
+        ...(!upload && !download && { signal: AbortSignal.timeout(timeoutMs) }),
+        headers: { 'user-agent': 'nexora-lab', ...headers, ...(length !== undefined && { 'content-length': String(length) }) },
+      },
       (res) => {
+        answered = true;
+        const status = res.statusCode ?? 0;
+        const done = (received: Buffer) => resolve({ status, headers: res.headers, body: received });
+        if (download && status === 200) return void pipeline(res, createWriteStream(download, { mode: 0o600 })).then(() => done(Buffer.alloc(0)), reject);
         const chunks: Buffer[] = [];
         let size = 0;
         res.on('data', (c: Buffer) => {
@@ -92,12 +121,15 @@ export function guardedRequest(url: URL, o: { method?: string; headers?: Record<
           if (size > maxBytes) return void req.destroy(new Error(`${url.host} answers with far too much`));
           chunks.push(c);
         });
-        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks) }));
+        res.on('end', () => done(Buffer.concat(chunks)));
         res.on('error', reject);
       },
     );
     req.on('error', reject);
-    req.end(body);
+    if (upload || download) req.setTimeout(timeoutMs, () => req.destroy(Object.assign(new Error('no answer in time'), { name: 'TimeoutError' })));
+    if (!upload) return void req.end(body);
+    // An answer may come before all is sent, such as a refusal. Then the rest is of no interest.
+    pipeline(createReadStream(upload.file), req).catch((err) => (answered ? undefined : reject(err)));
   });
 }
 

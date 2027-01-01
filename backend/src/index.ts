@@ -24,6 +24,11 @@ import { pruneEvents } from './routes/agent';
 import { purgeAudit } from './security/audit';
 import { bootstrapSecurity } from './security/boot';
 import { startBackupScheduler } from './services/backupScheduler';
+import { startHeartbeat } from './services/heartbeat';
+import { takeLock } from './services/instanceLock';
+import { onStopSignals } from './services/shutdown';
+import { finishBringBack } from './copies/bringBack';
+import { startCopies } from './copies/engine';
 import { notifyDispatcher } from './services/notifyDispatch';
 import { startAlerts } from './alerts/engine';
 import { onAlertsChanged } from './alerts/changes';
@@ -47,6 +52,13 @@ async function bootstrap(): Promise<void> {
   // The database, its backups and keys are for this user only
   process.umask(0o077);
   validateProductionConfig();
+  onStopSignals();
+  await takeLock(() => {
+    // Writing even one more line could damage what the other one does
+    console.error('[nexora] another Nexora has taken over this data folder. This one stops.');
+    process.exit(1);
+  });
+  finishBringBack();
   getDb();
   bootstrapSecurity();
 
@@ -203,6 +215,8 @@ async function bootstrap(): Promise<void> {
   await prepareBoards(metrics);
   startStatusPage(metrics);
   startBackupScheduler();
+  startCopies();
+  startHeartbeat();
   startSslChecker();
   startNetworkBandwidth();
 

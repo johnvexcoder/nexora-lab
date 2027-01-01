@@ -1,0 +1,146 @@
+# Nexora Lab on Kubernetes. See "Kubernetes" in PRODUCTION.md before using it.
+#
+# One pod with both containers, and one only: Nexora keeps its data in SQLite,
+# which two of them can't share. When its host fails, the pod moves to another
+# one, if the storage can move with it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nexora
+data:
+  # The address people open, exactly as in the browser
+  CORS_ORIGIN: "https://nexora.example.com"
+  COOKIE_SECURE: "true"
+  # How many proxies are in front of the backend: nginx in this pod, and your ingress
+  TRUST_PROXY: "2"
+  DEPLOYMENT_PROFILE: "lan"
+  # "true" for the demo with made-up hosts
+  MOCK_MODE: "false"
+  # Where agents reach the nexora-agents service
+  AGENT_TLS_PUBLIC_URL: "https://nexora-agents.example.com:4443"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nexora
+  labels: { app.kubernetes.io/name: nexora }
+spec:
+  selector: { app.kubernetes.io/name: nexora }
+  ports:
+    - { name: http, port: 80, targetPort: http }
+---
+# Agents connect here. What they use is TLS from end to end, so no ingress in between.
+apiVersion: v1
+kind: Service
+metadata:
+  name: nexora-agents
+  labels: { app.kubernetes.io/name: nexora }
+spec:
+  type: LoadBalancer
+  selector: { app.kubernetes.io/name: nexora }
+  ports:
+    - { name: agents, port: 4443, targetPort: agents }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: nexora
+  labels: { app.kubernetes.io/name: nexora }
+spec:
+  # Never more than one
+  replicas: 1
+  serviceName: nexora
+  selector:
+    matchLabels: { app.kubernetes.io/name: nexora }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: nexora }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      # nginx looks for the backend under this name
+      hostAliases:
+        - ip: "127.0.0.1"
+          hostnames: ["backend"]
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: backend
+          image: ghcr.io/johnvexcoder/nexora-lab-backend
+          env:
+            - { name: PORT, value: "4000" }
+            - { name: HOST, value: "0.0.0.0" }
+            - { name: DATA_DIR, value: /data }
+            - { name: AGENT_TLS_ENABLED, value: "true" }
+            - { name: AGENT_TLS_PORT, value: "4443" }
+            - { name: AGENT_TLS_PUBLIC_PORT, value: "4443" }
+          envFrom:
+            - configMapRef: { name: nexora }
+            - secretRef: { name: nexora }
+          ports:
+            - { name: agents, containerPort: 4443 }
+          # After its host has failed, Nexora first watches whether the one there is really gone
+          startupProbe:
+            httpGet: { path: /api/health, port: 4000 }
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: { path: /api/health, port: 4000 }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /api/health, port: 4000 }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 768Mi }
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: backend-tmp, mountPath: /tmp }
+        - name: frontend
+          image: ghcr.io/johnvexcoder/nexora-lab-frontend
+          ports:
+            - { name: http, containerPort: 8080 }
+          readinessProbe:
+            httpGet: { path: /, port: 8080 }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            runAsUser: 101
+            runAsGroup: 101
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: cache, mountPath: /var/cache/nginx }
+            - { name: run, mountPath: /var/run }
+            - { name: frontend-tmp, mountPath: /tmp }
+      volumes:
+        - { name: backend-tmp, emptyDir: { sizeLimit: 64Mi } }
+        - { name: frontend-tmp, emptyDir: { sizeLimit: 16Mi } }
+        - { name: cache, emptyDir: { sizeLimit: 64Mi } }
+        - { name: run, emptyDir: { sizeLimit: 4Mi } }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        # With storage from a CSI driver, ReadWriteOncePod is stricter: then the
+        # cluster itself lets no second pod near the data
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 10Gi

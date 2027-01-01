@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import Database from 'better-sqlite3';
 import { config } from '../config';
 import { getDb, closeDb, dbFilePath } from '../db/database';
 import { getAllSettings, getFeaturesMap } from '../security/settings';
+import { checkBackup } from './checkBackup';
 
 export type BackupType = 'manual' | 'daily' | 'weekly' | 'monthly';
 
@@ -148,20 +148,6 @@ const PARTS = ['', '-wal', '-journal'];
 
 function removeDb(file: string): void {
   for (const suffix of [...PARTS, '-shm']) fs.rmSync(file + suffix, { force: true });
-}
-
-/** Throws unless the file is a whole Nexora database. Leaves it as a single file. */
-function checkBackup(file: string): void {
-  const db = new Database(file, { fileMustExist: true });
-  try {
-    if (db.pragma('quick_check', { simple: true }) !== 'ok') throw new Error('it is damaged');
-    for (const table of ['users', 'settings', 'integrations', 'metrics']) {
-      if (!db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table)) throw new Error('it is not from Nexora Lab');
-    }
-    db.pragma('journal_mode = DELETE');
-  } finally {
-    db.close();
-  }
 }
 
 /**
